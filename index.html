@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Nāpali · Hanakāpīʻai Valley</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c" aria-label="Nāpali valley game view"></canvas>
+<div id="hud">
+  <div id="badge"><span class="mark">◆</span> Nāpali · Hanakāpīʻai Valley</div>
+  <div id="skill"><span id="skillName">Hiking Lv 1</span> <span id="state">Walking</span>
+    <div id="xpbar"><div id="xpfill"></div></div></div>
+</div>
+<div id="fps" hidden></div>
+<div id="toast" hidden></div>
+<div id="hint">WASD / arrows move · Shift sprint · drag to look · F fps</div>
+<div id="joy" hidden><div id="knob"></div></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
