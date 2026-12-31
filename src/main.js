@@ -180,9 +180,14 @@ loadSave();
 
 // ---------- input ----------
 const keys = new Set();
+let shiftHeld = false, sprintToggle = false; // shift tracked via e.shiftKey too (layout / OS independent)
+const CODE_KEYS = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ShiftLeft: 'shift', ShiftRight: 'shift' };
 addEventListener('keydown', (e) => {
   unlockAudio(); // first key press is a user gesture: safe to start WebAudio
+  shiftHeld = e.shiftKey || e.key === 'Shift';
   const k = e.key.toLowerCase();
+  if (CODE_KEYS[e.code]) keys.add(CODE_KEYS[e.code]);
+  if ((k === 'r' || e.code === 'KeyR') && !e.repeat) { sprintToggle = !sprintToggle; setSprintUI(); return; }
   if (k === 'f') { toggleFps(); return; }
   if (k === 'm') { setMuteUI(toggleMute()); return; }
   if (k === ' ' && !e.repeat) jumpQueued = true;
@@ -191,8 +196,13 @@ addEventListener('keydown', (e) => {
   keys.add(k);
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
 });
-addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-addEventListener('blur', () => keys.clear());
+addEventListener('keyup', (e) => {
+  shiftHeld = e.key === 'Shift' ? false : e.shiftKey;
+  keys.delete(e.key.toLowerCase()); if (CODE_KEYS[e.code]) keys.delete(CODE_KEYS[e.code]);
+  if (e.key === 'Shift') keys.delete('shift');
+});
+addEventListener('mousemove', (e) => { shiftHeld = e.shiftKey; }, { passive: true });
+addEventListener('blur', () => { keys.clear(); shiftHeld = false; });
 addEventListener('pointerdown', () => unlockAudio(), true);
 
 const joyEl = document.getElementById('joy'), knob = document.getElementById('knob');
@@ -242,14 +252,17 @@ function readInput() {
   if (keys.has('d') || keys.has('arrowright')) s += 1;
   if (keys.has('a') || keys.has('arrowleft')) s -= 1;
   if (joy.id !== null) { f += joy.y; s += joy.x; }
-  return { f, s, sprint: keys.has('shift') || sprintTouch, dive: keys.has(' ') || jumpTouch };
+  return { f, s, sprint: keys.has('shift') || shiftHeld || sprintToggle || sprintTouch, dive: keys.has(' ') || jumpTouch };
 }
 
 // touch sprint button (hold)
 let sprintTouch = false;
 const sprintBtn = document.getElementById('sprint');
-sprintBtn.addEventListener('pointerdown', (e) => { sprintTouch = true; sprintBtn.setPointerCapture(e.pointerId); sprintBtn.classList.add('on'); e.preventDefault(); });
-const sprintEnd = () => { sprintTouch = false; sprintBtn.classList.remove('on'); };
+function setSprintUI() { sprintBtn.classList.toggle('on', sprintToggle || sprintTouch); sprintBtn.textContent = sprintToggle ? 'Sprint: on' : 'Sprint'; }
+sprintBtn.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') { sprintToggle = !sprintToggle; setSprintUI(); e.preventDefault(); return; } // desktop: click toggles
+  sprintTouch = true; sprintBtn.setPointerCapture(e.pointerId); sprintBtn.classList.add('on'); e.preventDefault(); });
+const sprintEnd = () => { sprintTouch = false; setSprintUI(); };
 sprintBtn.addEventListener('pointerup', sprintEnd); sprintBtn.addEventListener('pointercancel', sprintEnd);
 
 // touch grab / let-go button

@@ -50,6 +50,7 @@ body.touch #hint{display:none}
   font:700 14px system-ui,-apple-system,sans-serif;touch-action:none}
 #sprint.on{background:#ffd24a}
 body.touch #sprint{display:block}
+body:not(.touch) #sprint{display:block;opacity:.85}
 #prompt{display:none;position:fixed;left:50%;bottom:15%;transform:translateX(-50%);background:rgba(255,255,255,.92);color:#123a5c;
   font:700 14px system-ui,-apple-system,sans-serif;padding:6px 14px 6px 8px;border-radius:999px;border:2px solid #123a5c;box-shadow:0 3px 0 #123a5c;
   pointer-events:none;white-space:nowrap}
