@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildHero, HeroAnim } from './hero.js';
+import { LoopGame, LOOP_KEY, computeStars, isUnlocked, dailyFor, shareText, hstDate, gearEffects, GEAR, CAMP } from './loop.js';
+import { mountLoopUI } from './loopui.js';
 import { Dog, Roosters } from './dog.js';
 import { Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
 import { planTrail, buildMarkers } from './trail.js';
@@ -20,7 +22,7 @@ const quality = params.get('quality') === 'high' ? 'high' : params.get('quality'
 const manual = params.get('manual') === '1';
 const seed = parseInt(params.get('seed') || '1337', 10) || 1337;
 const SAVE_KEY = 'napali-rpg:v1:' + seed;
-if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage blocked */ } }
+if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('napali-rpg:loop'); } catch (e) { /* storage blocked */ } }
 
 // ---------- renderer ----------
 const canvas = document.getElementById('c');
@@ -291,7 +293,7 @@ function splashJuice(big, at, level) {
   spray.emit(at.x, level + 0.05, at.z, big ? 60 : 26, { speed: big ? 3.2 : 2.0, up: big ? 7.5 : 4.5, life: big ? 1.1 : 0.8, r: 0.6, size: big ? 1.3 : 1 });
   kick.kick(big ? 5 : 2, big ? 0.08 : 0.03);
 }
-swings.onRelease = (site, speed) => { combo.add('swing'); sfx('whoosh', Math.min(1, speed / 9)); };
+swings.onRelease = (site, speed) => { if (loop && loop.run) loop.run.swings++; combo.add('swing'); sfx('whoosh', Math.min(1, speed / 9)); };
 swings.onLand = (outcome, site, xp) => {
   const p = player.pos, v = swings.last.vel, hs = Math.hypot(v.x, v.z);
   if (outcome === 'far') { showToast('Rope swing! +' + xp + ' Climbing XP'); combo.add('land'); landJuice(-v.y, hs, p); heroAnim.land(-v.y); heroAnim.queue('dance'); }
@@ -360,7 +362,7 @@ function updateHud(dt) {
   if (txt !== lastHud) {
     lastHud = txt;
     stateEl.textContent = player.exhausted ? player.state + ' · winded' : player.state;
-    const f = player.stamina / STAMINA_MAX;
+    const f = player.stamina / (player.gear ? player.gear.staminaMax : STAMINA_MAX);
     stamFill.style.width = (f * 100).toFixed(1) + '%';
     stamEl.className = player.exhausted ? 'out' : f < 0.35 ? 'low' : '';
     for (const k of Object.keys(skillEls)) {
@@ -454,6 +456,20 @@ function lineOfSight() {
   return minClear;
 }
 
+// ---------- v0.7 gameplay loop: timed stretches, pickups, results, camp, unlocks, daily run ----------
+function goTo(x, z, face) { swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); if (face !== undefined) { player.facing = face; cam.yaw = face; } placeCamera(0, true); }
+let loop = null, loopUI = null;
+if (DEM) {
+  const t = demW.trail; let spawnIdx = 0; for (let k = 0; k < t.TX.length; k++) if (t.TX[k] === SPAWN.x && t.TZ[k] === SPAWN.z) { spawnIdx = k; break; }
+  loop = new LoopGame({ scene, grad, demW, ground, waterAt, swingSites, player, combo, swings, quality, spawnIdx, sfx,
+    emit: (it) => dust.emit(it.x, it.y, it.z, it.rare ? 14 : 6, { speed: 1.6, up: 2.2, life: 0.6 }) });
+  const panel = document.getElementById('panel'), baseW = 172;
+  loop.onGear = (e) => { panel.style.width = (baseW + (e.staminaMax - 100) * 1.6).toFixed(0) + 'px'; };
+  loop.applyGear();
+  loopUI = mountLoopUI(loop, { toast: showToast, sfx,
+    toCamp: () => { const c = loop.camp; goTo(c.x + Math.sin(c.face) * 4, c.z + Math.cos(c.face) * 4, c.face + Math.PI); },
+    toGate: (i) => { if (loop.run) loop.cancelRun('left for another gate'); const g = loop.stretches[i].from; goTo(g.x - g.tx * 5, g.z - g.tz * 5, Math.atan2(g.tx, g.tz)); } });
+}
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
@@ -473,7 +489,7 @@ function step(dt, draw = true) {
   swings.blocked = moves.active;
   if (swings.active) swings.update(dt, mv);
   else if (moves.active) { moves.update(dt, mv); swings.update(dt, mv); }
-  else { player.update(dt, mv, !!inp.sprint); swings.update(dt, mv); }
+  else { player.update(dt, mv, !!inp.sprint && !(loop && loop.noSprint)); swings.update(dt, mv); }
   heroAnim.post(dt, { state: player.state, speed: player.speed, input: anyInput, move: moves.active ? moves.mode : '', kind: moves.kind, swing: swings.active });
   if (fallsView && !fallsViewDone && Math.hypot(player.pos.x - fallsView.x, player.pos.z - fallsView.z) < 10) { fallsViewDone = true; heroAnim.queue('tada'); }
   dog.update(dt, { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters });
@@ -482,6 +498,7 @@ function step(dt, draw = true) {
   if (barkT > 0) { barkT -= dt; const hp = dog.headWorld(tmpV).add(UP_BARK).project(camera); barkEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; barkEl.classList.toggle('show', barkT > 0 && hp.z < 1); } else if (barkEl.classList.contains('show')) barkEl.classList.remove('show');
   player.xpMult = combo.mult;
   combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
+  if (loop) { loop.update(dt, { time, air: moves.mode === 'air' || swings.mode === 'air', swing: swings.active, sprint: player.state === 'Running' }); loopUI.update(dt); }
   if (comboLostT > 0) { comboLostT -= dt; if (comboLostT <= 0 && combo.count < 2) comboEl.className = ''; }
   // juice: slide dust + scrape, stretch while flying, particles
   if (moves.mode === 'slide') {
@@ -677,6 +694,25 @@ window.__game = {
     get headTop() { const v = new THREE.Vector3(); charMesh.userData.bones[charMesh.userData.B.hTop].getWorldPosition(v); return { x: v.x, y: v.y, z: v.z }; },
     set nextVariation(s) { heroAnim.nextVar = s; heroAnim.idleT = 0; },
     comboAdd(move = 'test') { combo.add(move); }, comboEnd() { combo.end('test'); },
+  },
+  loop: loop && {
+    get checkpoints() { return loop.cps.map((c) => ({ i: c.i, k: c.k, name: c.name, x: c.x, z: c.z, tx: c.tx, tz: c.tz })); },
+    get stretches() { return loop.stretches.map((s) => ({ i: s.i, len: s.len, par: s.par, from: s.from.i, to: s.to.i })); },
+    get run() { return loop.run && { ...loop.run, items: { ...loop.run.items } }; }, get last() { return loop.lastResult; },
+    get save() { return JSON.parse(JSON.stringify(loop.save)); }, get stored() { return localStorage.getItem(LOOP_KEY); },
+    get items() { return loop.items.map((it) => ({ kind: it.kind, x: it.x, y: it.y, z: it.z, s: it.s, rare: it.rare || '', got: it.got, dailyOnly: !!it.dailyOnly })); },
+    get drawn() { return { pickups: loop.pick.count, amulets: loop.am[0].count, rare: loop.am[1].count, tris: [loop.amGeo[0].userData.tris, loop.amGeo[1].userData.tris] }; },
+    get camp() { return { ...loop.camp, level: loop.save.camp, tris: loop.campMesh.userData.tris }; }, get eff() { return loop.eff; }, get gullies() { return loop.gullies; },
+    get daily() { return { ...loop.daily }; }, get nearGate() { return loop.nearGate; }, get noSprint() { return loop.noSprint; }, get grabR() { return swings.grabR; },
+    get hanakoa() { return { ...loop.hanakoa }; }, get lastShare() { return loopUI.lastShare; },
+    computeStars, isUnlocked, dailyFor, shareText, hstDate, gearEffects, GEAR, CAMP,
+    unlocked: (i) => isUnlocked(loop.save, i), buy: (id) => loop.buy(id), onFall: (d) => loop.onFall(d),
+    grant(items) { for (const [k, n] of Object.entries(items)) loop.save.items[k] = (loop.save.items[k] || 0) + n; loop.persist(); },
+    setBest(i, b) { loop.save.best[i] = b; loop.persist(); }, setCamp(n) { loop.save.camp = n; loop.buildCamp(); loop.persist(); },
+    setGear(g) { loop.save.gear = { ...g }; loop.applyGear(); loop.persist(); }, armDaily() { loop.dailyArmed = true; }, set freeze(v) { loop.freeze = v; },
+    openCamp() { loopUI.openCamp(); }, closeCamp() { loopUI.closeCamp(); }, toCamp() { const c = loop.camp; goTo(c.x + Math.sin(c.face) * 4, c.z + Math.cos(c.face) * 4, c.face + Math.PI); },
+    toGate(i) { if (loop.run) loop.cancelRun('left for another gate'); const g = loop.stretches[i].from; goTo(g.x - g.tx * 5, g.z - g.tz * 5, Math.atan2(g.tx, g.tz)); },
+    showCard(res) { loopUI.showCard(res); }, get stamina() { return player.stamina; }, set stamina(v) { player.stamina = v; }, get swimming() { return player.state === 'Swimming'; },
   },
   dog: {
     get pos() { return { x: dog.pos.x, y: dog.pos.y, z: dog.pos.z }; }, get state() { return dog.state; }, get stats() { return { ...dog.stats }; }, get paddling() { return dog.paddling; },

@@ -764,11 +764,108 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(log.length === 0, tag + ': 0 console errors in the hero + dog checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
+  console.log('Gameplay loop (v0.7): run, collect, bank, spend, unlock, daily');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1&quality=high&terrain=dem', false);
+    try { await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin }); } catch (e) { /* not supported */ }
+    await page.evaluate(() => {
+      const g = window.__game, d = g.dem;
+      window.__walk = (n, sprint = false, stop) => { for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 5, q = d.trailPoint(k);
+        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint }); g.advance(1 / 30, 1, false); if (stop && stop()) break; } g.setVirtualInput(null); };
+    });
+    const L1 = await page.evaluate(() => {
+      const g = window.__game, L = g.loop, r = {};
+      r.cps = L.checkpoints.map((c) => c.name); r.icon = !!document.querySelector('#amulets svg.amulet-ico');
+      // gates: cross the start gate -> timed run; reach the next gate -> finished, banked, results card
+      L.toGate(0); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); r.started = L.run && { i: L.run.i, t: L.run.time };
+      window.__walk(60); r.ticking = L.run && L.run.time > r.started.t;
+      { const c = L.checkpoints[1]; g.teleport(c.x - c.tx * 5, c.z - c.tz * 5); } g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run); r.last = L.last; r.card = !document.getElementById('card').hidden && document.getElementById('card').textContent.includes('Best combo');
+      r.best0 = L.save.best[0]; r.hud = document.getElementById('runhud').textContent;
+      // pickups: common amulet +1, rare amulet +5, food refills stamina
+      const items = L.items, a0 = L.save.items.amulet || 0;
+      const ci = items.findIndex((i) => i.kind === 'amulet' && !i.rare && !i.got && i.s === 1), ri = items.findIndex((i) => i.kind === 'amulet' && i.rare && !i.got);
+      g.teleport(items[ci].x, items[ci].z); g.advance(1 / 30, 3, false); const a1 = L.save.items.amulet;
+      g.teleport(items[ri].x, items[ri].z); g.advance(1 / 30, 3, false); const a2 = L.save.items.amulet;
+      r.amulet = { a0, a1, a2, got: L.items[ci].got && L.items[ri].got, rare: items[ri].rare, hudCount: +document.querySelector('#amulets .n').textContent };
+      const fi = items.findIndex((i) => (i.kind === 'apple' || i.kind === 'guava') && !i.got && !i.dailyOnly && i.s === 1);
+      g.teleport(items[fi].x - 6, items[fi].z); g.advance(1 / 30, 2, false); L.stamina = 20; const s0 = L.stamina; g.teleport(items[fi].x, items[fi].z); g.advance(1 / 30, 2, false); r.food = { kind: items[fi].kind, s0, s1: L.stamina };
+      // respawn: a new run on stretch 2 brings the picked items back
+      L.toGate(1); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); r.respawn = { run: L.run && L.run.i, common: !L.items[ci].got, food: !L.items[fi].got };
+      // gully: only the combo is lost; the run, its timer and the items stay
+      g.hero.comboAdd('t'); g.hero.comboAdd('t'); g.hero.comboAdd('t'); const before = { combo: g.combo.count, t: L.run.time, am: L.save.items.amulet, run: L.run.i };
+      L.onFall(6.5); g.advance(1 / 30, 3, false);
+      r.gully = { before, combo: g.combo.count, run: L.run && L.run.i, t: L.run && L.run.time, am: L.save.items.amulet, n: L.gullies, stam: L.stamina };
+      // stars from the thresholds
+      const par = 200; r.stars = [L.computeStars(180, 3, par), L.computeStars(180, 2, par), L.computeStars(250, 6, par), L.computeStars(300, 9, par)];
+      // unlock gating (pure + in game)
+      const U = (best, camp) => [0, 1, 2, 3, 4].map((i) => L.isUnlocked({ best, camp }, i));
+      r.unl = [U({}, 0), U({ 0: { stars: 1 } }, 0), U({ 0: { stars: 2 }, 1: { stars: 1 } }, 0), U({ 0: { stars: 2 }, 1: { stars: 1 } }, 1), U({ 0: { stars: 3 }, 1: { stars: 3 }, 2: { stars: 1 }, 3: { stars: 1 } }, 1), U({ 0: { stars: 3 }, 1: { stars: 3 }, 2: { stars: 1 }, 3: { stars: 1 } }, 2)];
+      L.toGate(4); g.advance(1 / 30, 3, false); window.__walk(150, false, () => !!L.run); r.lockedGate = { run: L.run, hud: document.getElementById('runhud').textContent };
+      return r;
+    });
+    ok(L1.cps.join('>') === 'Beach>Valley trail>Stream crossing>Swing grove>Mid-valley lookout>Falls' && L1.started && L1.started.i === 0 && L1.ticking, 'start gate at the beach starts a timed run (' + L1.cps.join(' → ') + ')');
+    ok(L1.last && L1.last.i === 0 && L1.last.time > 0 && L1.last.stars >= 1 && L1.card && L1.best0 && L1.best0.time === L1.last.time, 'finish gate banks the run: ' + (L1.last ? L1.last.time.toFixed(1) + ' s, ' + L1.last.stars + '★, combo ×' + L1.last.combo : '-') + ', results card shown');
+    ok(L1.amulet.a1 === L1.amulet.a0 + 1 && L1.amulet.a2 === L1.amulet.a1 + 5 && L1.amulet.got && L1.amulet.hudCount === L1.amulet.a2 && L1.icon, 'amulets collect: common +1, rare (' + L1.amulet.rare + ') +5, HUD counter ' + L1.amulet.hudCount + ' with the amulet icon');
+    ok(L1.food.s1 >= L1.food.s0 + 15, 'a ' + L1.food.kind + ' refills stamina (' + L1.food.s0.toFixed(0) + ' -> ' + L1.food.s1.toFixed(0) + ')');
+    ok(L1.respawn.run === 1 && L1.respawn.common && L1.respawn.food, 'pickups respawn when a new run starts on their stretch');
+    ok(L1.gully.before.combo === 3 && L1.gully.combo === 0 && L1.gully.run === L1.gully.before.run && L1.gully.t >= L1.gully.before.t && L1.gully.am === L1.gully.before.am && L1.gully.n === 1, 'falling into a gully only loses the combo (×3 -> 0); run, timer and amulets kept');
+    ok(L1.stars.join() === '3,2,2,1', 'stars from thresholds: under par + ×3 = 3, under par ×2 = 2, under 130% = 2, slower = 1 (' + L1.stars.join(',') + ')');
+    const ue = (a) => a.map((x) => (x ? 1 : 0)).join('');
+    ok(ue(L1.unl[0]) === '10000' && ue(L1.unl[1]) === '11000' && ue(L1.unl[2]) === '11000' && ue(L1.unl[3]) === '11100' && ue(L1.unl[4]) === '11110' && ue(L1.unl[5]) === '11111', 'stretch unlocks gated by stars + camp, falls last: ' + L1.unl.map(ue).join(' '));
+    ok(!L1.lockedGate.run && /🔒/.test(L1.lockedGate.hud), 'a locked gate does not start a run (' + L1.lockedGate.hud + ')');
+    // camp purchases deduct amulets and persist across a reload
+    const C1 = await page.evaluate(() => { const L = window.__game.loop; L.grant({ amulet: 20, shell: 4 }); const a = L.save.items.amulet; const ok1 = L.buy('camp'); const a2 = L.save.items.amulet; const ok2 = L.buy('slippers');
+      return { a, a2, a3: L.save.items.amulet, ok1, ok2, camp: L.camp.level, campTris: L.camp.tris, stored: JSON.parse(L.stored) }; });
+    await page.goto(page.url().replace('reset=1', 'reset=0')); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    await page.evaluate(() => {
+      const g = window.__game, d = g.dem;
+      window.__walk = (n, sprint = false, stop) => { for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 5, q = d.trailPoint(k);
+        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint }); g.advance(1 / 30, 1, false); if (stop && stop()) break; } g.setVirtualInput(null); };
+    });
+    const C2 = await page.evaluate(() => { const L = window.__game.loop; return { camp: L.camp.level, am: L.save.items.amulet, slippers: !!L.save.gear.slippers, v: L.save.v, max: L.eff.staminaMax }; });
+    ok(C1.ok1 && C1.a2 === C1.a - 5 && C1.ok2 && C1.a3 === C1.a2 - 4 && C1.camp === 1 && C1.stored.camp === 1 && C2.camp === 1 && C2.am === C1.a3 && C2.slippers && C2.v === 1, 'camp: tarp costs 5 amulets, slippers 4; both persist across a reload (save v' + C2.v + ', ' + C2.am + ' amulets left)');
+    // gear effects, measured
+    const G = await page.evaluate(() => {
+      const g = window.__game, L = g.loop, d = g.dem, r = {};
+      const drain = () => { const p = d.trailPoint(40); g.teleport(p.x, p.z); g.advance(1 / 30, 3, false); L.stamina = L.eff.staminaMax; const s0 = L.stamina; window.__walk(60, true); return s0 - L.stamina; };
+      L.setGear({}); r.d0 = drain(); r.w0 = document.getElementById('panel').offsetWidth; L.setGear({ slippers: true }); r.d1 = drain(); r.w1 = document.getElementById('panel').offsetWidth;
+      const s = g.swings[0], dx = s.grabAt.x - s.deck.x, dz = s.grabAt.z - s.deck.z, l = Math.hypot(dx, dz);
+      const reach = () => { let last = 0; for (let k = 0; k <= 40; k++) { const dd = 1 + k * 0.25; g.teleport(s.deck.x + dx / l * dd, s.deck.z + dz / l * dd); g.advance(1 / 30, 2, false); if (g.swing.near) last = dd; } return last; };
+      L.setGear({}); r.g0 = reach(); L.setGear({ rope: true }); r.g1 = reach(); r.grabR = L.grabR;
+      // swim: find open water off the beach
+      const B = d.beachPt; let sp = null; for (let rr = 10; rr < 200 && !sp; rr += 3) for (let a = 0; a < 6.28; a += 0.2) { const x = B.x + Math.cos(a) * rr, z = B.z + Math.sin(a) * rr; if (d.groundAt(x, z) < -1.6) { sp = { x, z, a: Math.atan2(Math.cos(a), Math.sin(a)) + Math.PI / 2 }; break; } }
+      const swim = () => { g.teleport(sp.x, sp.z); g.advance(1 / 30, 5, false); const x0 = g.pos.x, z0 = g.pos.z; g.cam.yaw = sp.a; g.setVirtualInput({ f: 1, s: 0 }); let sw = 0; for (let i = 0; i < 60; i++) { g.advance(1 / 30, 1, false); if (L.swimming) sw++; } g.setVirtualInput(null); return { d: Math.hypot(g.pos.x - x0, g.pos.z - z0), sw }; };
+      L.setGear({}); r.s0 = sp && swim(); L.setGear({ mask: true }); r.s1 = sp && swim(); L.setGear({});
+      return r;
+    });
+    ok(G.d1 < G.d0 * 0.85 && G.w1 > G.w0, 'better slippers: sprint drain ' + G.d0.toFixed(1) + ' -> ' + G.d1.toFixed(1) + ' stamina in 2 s, stamina bar ' + G.w0 + ' -> ' + G.w1 + ' px');
+    ok(G.g1 >= G.g0 + 1.5 && G.grabR > 3.2, 'rope coil: grab prompt reach ' + G.g0.toFixed(2) + ' -> ' + G.g1.toFixed(2) + ' m from the deck');
+    ok(G.s0 && G.s1 && G.s0.sw > 50 && G.s1.sw > 50 && G.s1.d > G.s0.d * 1.4, 'dive mask: swim 2 s ' + (G.s0 ? G.s0.d.toFixed(2) : '-') + ' -> ' + (G.s1 ? G.s1.d.toFixed(2) : '-') + ' m');
+    // daily run: stable seed per HST date, share text without links, copy button
+    const D = await page.evaluate(async () => {
+      const g = window.__game, L = g.loop, r = {};
+      r.a = L.dailyFor('2026-12-30'); r.b = L.dailyFor('2026-12-30'); r.c = L.dailyFor('2026-12-31');
+      r.hst = L.hstDate(new Date('2026-12-31T05:00:00Z')); r.today = L.daily;
+      L.armDaily(); L.toGate(L.daily.stretch); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); r.run = L.run && { daily: L.run.daily, i: L.run.i };
+      { const c = L.checkpoints[L.daily.stretch + 1]; g.teleport(c.x - c.tx * 5, c.z - c.tz * 5); } g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run);
+      r.share = L.last && L.last.share; const btn = document.getElementById('copyshare'); r.btn = !!btn;
+      if (btn) { btn.click(); await new Promise((res) => setTimeout(res, 300)); r.btnText = btn.textContent; }
+      r.copied = window.__copied; try { r.clip = await navigator.clipboard.readText(); } catch (e) { r.clip = null; }
+      return r;
+    });
+    ok(JSON.stringify(D.a) === JSON.stringify(D.b) && D.hst === '2026-12-30' && D.a.stretch >= 0 && D.a.stretch < 5 && ['swings', 'nosprint', 'guava10'].includes(D.a.mod), 'daily run seed is stable for an HST date (2026-12-30 -> stretch ' + (D.a.stretch + 1) + ', ' + D.a.mod + '; 12-31 -> stretch ' + (D.c.stretch + 1) + ', ' + D.c.mod + ')');
+    ok(D.run && D.run.daily && typeof D.share === 'string' && D.share.length > 20 && !/https?:|www\.|:\/\/|\.(com|net|org|io|app)\b/i.test(D.share) && /⏱/.test(D.share), 'daily share text has emoji and no links: ' + JSON.stringify(D.share));
+    ok(D.btn && D.copied === D.share && (D.clip === null || D.clip === D.share), 'copy button puts the share text on the clipboard (' + (D.clip === null ? 'clipboard read not permitted; copy handler verified' : 'read back from navigator.clipboard') + ', button: ' + D.btnText + ')');
+    ok(log.length === 0, 'gameplay loop checks: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
   for (const [w, h, mobile] of [[390, 844, true], [768, 1024, true], [1280, 800, false]]) {
     const { ctx, page, log } = await open(browser, w, h, '?terrain=dem', mobile);
     await page.waitForTimeout(1500);
-    const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight, dog: !!window.__game.dog }));
-    ok(ov.sw <= ov.iw && ov.sh <= ov.ih && ov.dog && log.length === 0, w + 'x' + h + ': hero + dog build loads with no overflow and 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await page.evaluate(() => { const L = window.__game.loop; if (L) { L.toCamp(); L.openCamp(); } });
+    await page.waitForTimeout(300);
+    const ov = await page.evaluate(() => ({ menu: !document.getElementById('campmenu').hidden, mr: document.getElementById('campmenu').getBoundingClientRect().right, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight, dog: !!window.__game.dog }));
+    ok(ov.sw <= ov.iw && ov.sh <= ov.ih && ov.dog && ov.menu && ov.mr <= ov.iw && log.length === 0, w + 'x' + h + ': v0.7 build loads, camp menu open, no overflow and 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
   await browser.close();

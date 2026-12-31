@@ -85,3 +85,40 @@ body.touch #jump,body.touch #slide{display:block}
 /* v0.6: the dog's bark bubble (positioned over its head each frame) */
 #bark { position: fixed; left: 0; top: 0; padding: 3px 9px; border-radius: 12px; background: #fffdf6; color: #14213a; font: 700 13px/1.2 system-ui, sans-serif; border: 2px solid #14213a; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 6; white-space: nowrap; }
 #bark.show { opacity: 1; }
+
+/* v0.7 gameplay loop */
+#amulets{display:flex;align-items:center;gap:5px;font-weight:800;font-size:13px;font-variant-numeric:tabular-nums}
+#amulets.bump{animation:bump .35s ease-out}
+@keyframes bump{0%{transform:scale(1)}35%{transform:scale(1.35)}100%{transform:scale(1)}}
+#runhud{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);margin-top:44px;background:rgba(18,58,92,.82);color:#fff;
+  font-size:13px;padding:6px 12px;border-radius:999px;pointer-events:none;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#pop{position:fixed;left:50%;top:24%;transform:translate(-50%,0) scale(.6);opacity:0;pointer-events:none;background:#fff8e0;color:#5c4a2a;font-weight:800;font-size:15px;
+  padding:6px 12px;border-radius:999px;border:2px solid #c9a646;display:flex;align-items:center;gap:6px;transition:transform .18s cubic-bezier(.3,1.8,.5,1),opacity .18s}
+#pop.show{opacity:1;transform:translate(-50%,0) scale(1)}
+#pop.rare{border-color:#f2c53d;box-shadow:0 0 0 4px rgba(242,197,61,.35)}
+#pop small{font-weight:600;opacity:.75}
+#card,#campmenu{position:fixed;left:50%;top:max(96px,12vh);transform:translateX(-50%);width:min(360px,calc(100% - 24px));max-height:calc(100% - 200px);overflow:auto;
+  background:#fffdf6;color:#123a5c;border:2px solid #123a5c;border-radius:14px;box-shadow:0 4px 0 #123a5c;padding:12px 14px;font-size:13px;z-index:20}
+#card .hd,#campmenu .hd{font-weight:800;font-size:14px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#card .big{font-size:30px;text-align:center;letter-spacing:4px;margin:2px 0 6px}
+.st{color:#f2b53d}.st i{color:#d7dde4;font-style:normal}
+#card .row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed #d6dfe8}
+#card .row b{text-align:right}#card em{color:#1aa6a0;font-style:normal}
+#card .par{font-size:11px;opacity:.7;margin-top:6px}
+#card .unl{margin-top:8px;font-weight:800;color:#1a7f4a}
+#card pre.share{background:#eef6fb;border-radius:8px;padding:8px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;margin:8px 0;-webkit-user-select:text;user-select:text}
+#card button,#campmenu button{min-height:40px;min-width:64px;padding:6px 12px;border-radius:10px;border:2px solid #123a5c;background:#ffd24a;color:#123a5c;font-weight:800;font-size:14px;cursor:pointer;touch-action:manipulation}
+#card button:disabled,#campmenu button:disabled{background:#e3e7ec;color:#8a96a3;border-color:#b8c2cc;cursor:default}
+#card .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+#copyshare{width:100%}
+#campmenu .x{min-width:40px;background:#fff}
+#campmenu .inv{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:13px;margin-bottom:4px}
+#campmenu .sec{font-weight:800;margin:10px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.8}
+#campmenu .it{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dashed #d6dfe8}
+#campmenu .it>span:first-child{flex:1;min-width:0}
+#campmenu .it small{display:block;font-size:11px;opacity:.7}
+#campmenu .it .c{white-space:nowrap;font-size:12px}
+#campmenu .it.done{opacity:.6}#campmenu .it.lock{opacity:.75}
+#campmenu .hk{opacity:.6;text-transform:none}
+#campbtn{position:fixed;right:12px;top:max(64px,calc(env(safe-area-inset-top) + 52px));min-height:44px;padding:8px 14px;border-radius:999px;border:2px solid #123a5c;
+  background:#fff;color:#123a5c;font-weight:800;font-size:14px;box-shadow:0 2px 0 #123a5c;z-index:15;touch-action:manipulation}

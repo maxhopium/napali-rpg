@@ -250,7 +250,7 @@ export class Swings {
     if (this.active || this.blocked) return null;
     const p = this.player.pos;
     if (this.player.water.depth > SWIM_AT) return null;
-    let best = null, bd = GRAB_R + DECK_R;
+    let best = null, bd = (this.grabR || GRAB_R) + DECK_R;
     for (const s of this.sites) {
       if (!s.rope.hooked) continue;
       const d = Math.hypot(p.x - s.deck.x, p.z - s.deck.z);

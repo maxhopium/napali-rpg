@@ -99,7 +99,7 @@ export class Player {
     this.distance = 0; this.slopeDeg = 0;
     this.skills = { Hiking: { lv: 1, xp: 0 }, Climbing: { lv: 1, xp: 0 }, Swimming: { lv: 1, xp: 0 } };
     this.activeSkill = 'Hiking';
-    this.stamina = STAMINA_MAX; this.exhausted = false;
+    this.stamina = STAMINA_MAX; this.exhausted = false; this.gear = { staminaMax: STAMINA_MAX, drainMul: 1, grabR: 3.2, swimMul: 1 };
     this.shore = 0; this.currentHint = false;
     this.onLevel = null;
     this.vel = new THREE.Vector3();          // horizontal velocity of the last step (m/s)
@@ -170,10 +170,10 @@ export class Player {
     // downstream current in the river (full strength once you float, partial while wading)
     if (cur > 0 && depth > WADE_AT) { const k = cur * Math.min(1, depth / SWIM_AT); pushX += fx * k; pushZ += fz * k; }
     if (swimming && kind === 'river') {
-      state = 'Swimming'; speed = SWIM * mag; this.shore = 0;
+      state = 'Swimming'; speed = SWIM * mag * this.gear.swimMul; this.shore = 0;
       if (this.exhausted) { speed *= 0.5; pushX += bx * 0.5; pushZ += bz * 0.5; }
     } else if (swimming) {
-      state = 'Swimming'; speed = SWIM * mag;
+      state = 'Swimming'; speed = SWIM * mag * this.gear.swimMul;
       const sh = this.shoreInfo(p.x, p.z); this.shore = sh.dist;
       const limit = this.swimLimit;
       if (sh.dist > limit) {
@@ -254,7 +254,8 @@ export class Player {
     else if (state === 'Climbing') ds = -DRAIN.Climbing * climbDrainFactor(this.skills.Climbing.lv);
     else if (swimMoving) ds = -DRAIN.Swimming * Math.max(0.5, 1 - 0.08 * (this.skills.Swimming.lv - 1));
     else if (REGEN[state]) ds = REGEN[state];
-    this.stamina = Math.min(STAMINA_MAX, Math.max(0, this.stamina + ds * dt));
+    if (ds < 0) ds *= this.gear.drainMul;
+    this.stamina = Math.min(this.gear.staminaMax, Math.max(0, this.stamina + ds * dt));
     if (this.stamina <= 0) this.exhausted = true;
     else if (this.exhausted && this.stamina >= EXHAUST_RECOVER) this.exhausted = false;
     // XP for the activity you're doing

@@ -1,4 +1,4 @@
-# Nāpali · Hanakāpīʻai Valley (v0.6 prototype)
+# Nāpali · Hanakāpīʻai Valley (v0.7 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
 Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a waterfall) and a
@@ -204,6 +204,9 @@ sea, and exponential fog handles the distance.
 - `src/player.js`: movement, stamina, skills and the base climb/swim/wade poses (the v0.2–v0.5 capsule hiker builder was removed in v0.6)
 - `src/hero.js`: the v0.6 hero (skinned mesh + ink hull) and his procedural animation layer
 - `src/dog.js`: the dog sidekick and the instanced roosters
+- `src/loop.js`: the v0.7 gameplay loop: checkpoints, timed runs, pickups, stars, camp + gear, unlocks, daily run, versioned save
+- `src/loopui.js`: run timer, pickup pop, amulet counter, results card, camp menu, daily share + copy button (plain DOM)
+- `src/amulet.js`: the amulet brooch built in code (instanced, cel-shaded) and its inline-SVG HUD icon
 - `src/rig.js`: primitives → one skinned vertex-coloured mesh, outline hulls, spring bones
 - `src/river.js`: river water ribbon shader, falls and cascades, mist billboards, splash ripples, and the depth/current query
 - `src/trail.js`: reachable trail-marker planning, cairns, lookout pennant, sparkle burst
@@ -314,3 +317,26 @@ To pay for them on phones the low-quality tree count went from 222 to 185 (proce
 
 `node shots.js --hero stills|turntable|anims|dog` saves `shots/hero-1280.png`, `shots/hero-390.png`,
 `shots/hero-turntable.mp4`, `shots/hero-anims.mp4` and `shots/dog-follow.mp4`.
+
+## v0.7: the gameplay loop
+
+One session is one stretch of the real trail (about 2–5 minutes), and it leaves a reason to come back.
+
+1. **Run.** Six checkpoints sit at the trail features nearest their names: Beach, Valley trail, Stream crossing, Swing grove, Mid-valley lookout and Falls. That makes five timed stretches. "Valley trail" splits the 1.27 km first climb so it isn't a 10-minute slog. Cross a start gate and the timer starts; reach the next gate and the run is banked. A small HUD pill shows the stretch, the timer and the combo.
+2. **Collect.** Amulets (the currency) are scattered along the line. River stones and kukui nuts are crafting extras, shells sit on the beach sand, and mountain apples and guava refill stamina (+25 / +20). Everything on a stretch respawns when a run starts there. Rare amulets are worth 5 and sit in hard spots: behind the falls, at the far end of a swing arc, and one per stretch about 14 m off the line, up the bank.
+3. **Bank.** The results card shows time, best combo, finds and 1–3 stars. You get 1★ for finishing, 2★ inside 130% of par, and 3★ inside par with a ×3 combo (par = length / 2.4 m/s + 6 s). Fail-soft: an uncontrolled drop of 4 m or more (a gully tumble) only ends the combo. The timer, the items and the run all keep going.
+4. **Spend.** At the beach camp (the ⛺ button or the B key appears within 10 m), the upgrade ladder is Tarp (5 amulets), Shack (12 + 4 stones), Lanai (22 + 6 kukui) and Valley estate (40 + 6 shells). Each one is a visible code-built model. Gear takes effect immediately:
+   - Better slippers (4 amulets): 130 max stamina and 25% less drain, and the stamina bar gets longer.
+   - Rope coil (5 + 2 stones): rope grab reach goes from 3.2 to 5.2 m.
+   - Dive mask (6 + 2 shells): swimming is 1.6× faster.
+5. **Unlock.** Stretch n needs stretch n−1 banked plus 0 / 1 / 3★ + tarp / 5★ + tarp / 8★ + shack in total, and the falls stretch comes last. Past the falls, a red sign marks Hanakoa as locked, for later.
+6. **Daily Nāpali Run.** One stretch and one modifier per day, seeded by the Hawaiʻi date (FNV-1a hash): rope swings only, no sprint, or collect 10 guava (12 extra guava spawn for it). The finish card shows a Wordle-style emoji result with no links, plus a "Copy result" button.
+7. **Save.** `localStorage['napali-rpg:loop']` holds `{ v: 1, items, camp, gear, best, daily, runs }`, and `migrate()` upgrades older shapes. `?reset=1` clears it.
+
+There are no energy timers, loot boxes, pay-to-skip, streak punishments or nag notifications.
+
+**The amulet** (`src/amulet.js`) is a little riveted robot-bird brooch made of flat code-built plates. It has a hammered brass trapezoid body, a tilted copper cap, two mismatched gem eyes in bezels (cream speckled and tiger's-eye on the common one, jade and ruby on the rare one, which also has a gold wing), a bent copper arm, a silver five-petal flower, skinny copper legs, a big swept wing and rivet dots. That comes to 416 triangles per brooch. All amulets are 2 draw calls (common and rare instanced meshes): they spin slowly, glint (an instance-colour flash) and pop with a scale burst, a WebAudio chime and a counter bump when collected. The HUD counter uses the same brooch drawn as inline SVG.
+
+**Cost:** the loop adds 5 draw calls (gates + Hanakoa sign, raw pickups, common amulets, rare amulets, camp). Amulets and pickups are only drawn within 45 m on low and 80 m on high.
+
+Receipts: `shots/loop.mp4`, `shots/loop-card-390.png`, `shots/camp-390.png`, `shots/daily-share-390.png`, `shots/amulet-1280.png`. Render them with `node shots-loop.js amulet|stills|clip`.
