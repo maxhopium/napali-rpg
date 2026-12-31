@@ -186,7 +186,10 @@ export function buildJungle(o) {
   const slopeDens = (sl) => sl < 15 ? 1 : sl < 25 ? 0.8 : sl < 40 ? 0.35 : sl < 45 ? 0.15 : 0.06;
   const pickW = (w) => { let s = 0; for (const k in w) s += w[k]; let r = rnd() * s; for (const k in w) { r -= w[k]; if (r <= 0) return k; } return Object.keys(w)[0]; };
   const lerp = (r) => r[0] + (r[1] - r[0]) * rnd(), one = (a) => a[Math.floor(rnd() * a.length)];
+  const clear = o.clear || [];
+  let birdsOn = true; // v0.10: the phone frame governor can ground the soaring birds on very heavy views
   const blocked = (x, z, big) => {
+    for (const c of clear) if (Math.hypot(c.x - x, c.z - z) < c.r) return true;
     for (const p of demW.pools) if (Math.hypot(p.x - x, p.z - z) < p.r + (big ? 14 : 2)) return true;
     for (const c of demW.crossings) if (Math.hypot(c.x - x, c.z - z) < 8) return true;
     if (big) for (const a of acts) if (Math.hypot(a.x - x, a.z - z) < (/swing/.test(a.kind) ? 18 : 9)) return true;
@@ -347,7 +350,7 @@ export function buildJungle(o) {
         break;
       }
     }
-    mBird.count = birds.length; if (mBird.instanceColor) mBird.instanceColor.needsUpdate = true; bAttr.needsUpdate = true;
+    mBird.count = birds.length; mBird.visible = birdsOn && birds.length > 0; if (mBird.instanceColor) mBird.instanceColor.needsUpdate = true; bAttr.needsUpdate = true;
   }
   const bm = new THREE.Matrix4(), bq = new THREE.Quaternion(), be = new THREE.Euler(), bs = new THREE.Vector3(), bpv = new THREE.Vector3();
 
@@ -485,6 +488,7 @@ export function buildJungle(o) {
   const ripeMangoes = () => { const out = []; for (let k = 0; k < L.tree.n; k++) { const b = k * 20; if (L.tree.d[b + 18] === KI.mango && L.tree.d[b + 19]) out.push({ x: L.tree.d[b], z: L.tree.d[b + 2], r: Math.max(2.6, L.tree.d[b + 6] * 0.55) }); } return out; };
   const fallenPlums = () => { const out = []; for (let k = 0; k < L.bits.n; k++) { const b = k * 12; if (L.bits.d[b + 9] === 1 && L.bits.d[b + 10]) out.push({ x: L.bits.d[b], z: L.bits.d[b + 2] }); } return out; };
   group.userData.player = U.uPlayer.value;
+  const setBirds = (v) => { birdsOn = v; mBird.visible = v && mBird.count > 0; };
   const setTriBudget = (n) => { const v = Math.min(TRI_BASE, Math.max(0, n)); if (v !== TRI_BUDGET) { TRI_BUDGET = v; dirty = true; } return TRI_BUDGET; };
-  return { setTriBudget, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  return { setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

@@ -512,40 +512,49 @@ export class DemTerrain {
 // ---------- water: one mesh for the stream ribbon, the falls and every pool ----------
 export function buildDemWater(world) {
   const { SX, SZ, SS, L, n, HW } = world.stream;
-  const pos = [], aux = [], idx = [];
+  const pos = [], aux = [], riff = [], idx = [];
   let v = 0;
-  const half = HW + 1.2;
+  // v0.10: the real falls is a thin thread down a dark wall (falls/clip-3 reference), not a full-width sheet;
+  // white water over the boulders at each stepping-stone crossing
+  const F = world.falls, stonesX = world.crossings.filter((c) => c.kind === 'stones');
+  const riffAt = (x, z) => { let m = 0; for (const c of stonesX) { const d = Math.hypot(c.x - x, c.z - z); if (d < 16) m = Math.max(m, 1 - d / 16); } return m; };
   for (let k = 0; k < n; k++) {
+    const thread = F && k >= F.kLip - 3 && k <= F.kBase + 1 ? 1 : 0, half = thread ? 1.9 : HW + 1.2;
     const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1), tx = SX[b] - SX[a], tz = SZ[b] - SZ[a], tl = Math.hypot(tx, tz) || 1;
     const nx = -tz / tl, nz = tx / tl, steep = clamp(((L[a] - L[b]) / Math.max(1, SS[b] - SS[a]) - 0.12) / 0.4, 0, 1);
     pos.push(SX[k] + nx * half, L[k] + 0.02, SZ[k] + nz * half, SX[k] - nx * half, L[k] + 0.02, SZ[k] - nz * half);
     aux.push(SS[k], -1, steep, SS[k], 1, steep);
+    const rf = riffAt(SX[k], SZ[k]); riff.push(rf, rf);
     if (k > 0) idx.push(v - 2, v, v - 1, v - 1, v, v + 1);
     v += 2;
   }
   for (const p of world.pools) {
-    const c = v; pos.push(p.x, p.level + 0.03, p.z); aux.push(0, 0, -1); v++;
+    const c = v, tag = p.kind === 'plunge' ? 7 : 0; pos.push(p.x, p.level + 0.03, p.z); aux.push(tag, 0, -1); riff.push(0); v++;
     const R = p.r + 1.4, NSEG = 28;
-    for (let q = 0; q <= NSEG; q++) { const a = q / NSEG * Math.PI * 2; pos.push(p.x + Math.cos(a) * R, p.level + 0.03, p.z + Math.sin(a) * R); aux.push(0, 1, -1); v++; if (q > 0) idx.push(c, c + q + 1, c + q); }
+    for (let q = 0; q <= NSEG; q++) { const a = q / NSEG * Math.PI * 2; pos.push(p.x + Math.cos(a) * R, p.level + 0.03, p.z + Math.sin(a) * R); aux.push(tag, 1, -1); riff.push(0); v++; if (q > 0) idx.push(c, c + q + 1, c + q); }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('aux', new THREE.Float32BufferAttribute(aux, 3));
+  geo.setAttribute('aRiff', new THREE.Float32BufferAttribute(riff, 1));
   geo.setIndex(idx); geo.computeBoundingSphere();
   const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uFog: { value: new THREE.Color('#cdeef2') }, uFogD: { value: 0.00042 } },
-    vertexShader: 'attribute vec3 aux; varying vec3 vA; varying vec3 vW; void main(){ vA = aux; vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }',
-    fragmentShader: 'uniform float uTime; uniform vec3 uFog; uniform float uFogD; varying vec3 vA; varying vec3 vW;\n' +
+    vertexShader: 'attribute vec3 aux; attribute float aRiff; varying vec3 vA; varying vec3 vW; varying float vR; void main(){ vA = aux; vR = aRiff; vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }',
+    fragmentShader: 'uniform float uTime; uniform vec3 uFog; uniform float uFogD; varying vec3 vA; varying vec3 vW; varying float vR;\n' +
       'float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }\n' +
       'void main(){ vec3 deep = vec3(0.12,0.55,0.62), shal = vec3(0.36,0.80,0.80), foam = vec3(0.96,1.0,1.0);\n' +
       '  float edge = vA.z < 0.0 ? smoothstep(0.75, 1.0, vA.y) : smoothstep(0.55, 1.0, abs(vA.y));\n' +
+      '  if (vA.z < 0.0 && vA.x > 5.0) { deep = vec3(0.09,0.34,0.29); shal = vec3(0.27,0.53,0.42); }\n' +
       '  vec3 col = mix(deep, shal, edge);\n' +
       '  float flow = vA.z < 0.0 ? 0.0 : vA.x;\n' +
       '  float sp = 0.6 + 6.0*max(vA.z, 0.0);\n' +
       '  float st = step(0.9, h21(vec2(floor((flow - uTime*sp)*0.7), floor((vA.y+1.0)*4.0))));\n' +
       '  col = mix(col, vec3(0.80,0.95,0.95), st*0.55*(1.0-max(vA.z,0.0)));\n' +
-      '  float falls = max(vA.z, 0.0); float sheet = 0.75 + 0.25*step(0.5, fract((flow - uTime*9.0)*0.25 + h21(vec2(floor((vA.y+1.0)*6.0), 1.0))));\n' +
-      '  col = mix(col, foam*sheet, smoothstep(0.05, 0.4, falls));\n' +
+      '  float falls = max(vA.z, 0.0); float thr = step(0.3, h21(vec2(floor((vA.y+1.0)*5.0), floor((flow - uTime*12.0)*0.5))));\n' +
+      '  col = mix(col, mix(vec3(0.62,0.70,0.70), foam, 0.45 + 0.55*thr), smoothstep(0.05, 0.4, falls));\n' +
+      '  float wst = step(0.45, h21(vec2(floor((flow - uTime*2.4)*0.55), floor((vA.y+1.0)*11.0))));\n' +
+      '  col = mix(col, foam, clamp(vR*1.6, 0.0, 1.0)*(0.35 + 0.5*wst));\n' +
       '  col = mix(col, foam, smoothstep(0.88, 1.0, abs(vA.y))*0.6*step(0.0, vA.z));\n' +
       '  float d = length(vW - cameraPosition); float f = 1.0 - exp(-pow(uFogD*d, 2.0)); col = mix(col, uFog, clamp(f,0.0,1.0));\n' +
       '  gl_FragColor = vec4(col, 1.0); }',

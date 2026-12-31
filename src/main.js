@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildJungle } from './jungle.js';
 import { buildRocks } from './rocks.js';
+import { planLandmarks, buildLandmarks } from './landmarks.js';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildHero, HeroAnim } from './hero.js';
@@ -54,11 +55,16 @@ if (terrainMode === 'dem') {
   catch (e) { console.info('DEM terrain unavailable, using the procedural valley: ' + e.message); demW = null; }
 }
 const DEM = !!demW;
+// v0.10 real landmarks: positions first, so the jungle and the rocks keep their clearings (src/landmarks.js)
+const lmPlan = DEM && params.get('landmarks') !== '0' ? planLandmarks(demW) : null;
 const WB = DEM ? demW.bounds : BOUNDS;
 const sample = DEM ? null : makeHeightFn(seed);
 const riverPlan = DEM ? null : sample.river;
 let demTerrain = null, terrain;
-if (DEM) { demTerrain = new DemTerrain(demW, quality, makeTerrainMaterial(null)); terrain = { mesh: demTerrain.mesh, ground: demW.ground }; }
+if (DEM) { const tm = makeTerrainMaterial(null);
+  // v0.10: the beach is open sand right back to its trees (OSM beach polygon's shoreline, lidar heights)
+  if (lmPlan) { const [a, b, c] = lmPlan.shore; tm.uniforms.uBeachA.value.set(a[0], a[1]); tm.uniforms.uBeachB.value.set(b[0], b[1]); tm.uniforms.uBeachC.value.set(c[0], c[1]); tm.uniforms.uBeachW.value = 46; }
+  demTerrain = new DemTerrain(demW, quality, tm); terrain = { mesh: demTerrain.mesh, ground: demW.ground }; }
 else terrain = buildTerrain((x, z) => sample(x, z), quality, riverPlan);
 scene.add(terrain.mesh);
 const ground = terrain.ground;
@@ -68,7 +74,7 @@ const acts = DEM ? planActivities(demW) : null;
 let trees, jungle = null;
 if (DEM) {
   // v0.8 dense jungle: lidar slope + elevation habitats, instanced and culled (src/jungle.js); replaces the old forest clumps
-  jungle = buildJungle({ demW, ground, waterAt, quality, grad, acts: acts.list });
+  jungle = buildJungle({ demW, ground, waterAt, quality, grad, acts: acts.list, clear: lmPlan ? lmPlan.clear : [] });
   trees = jungle.group;
 } else trees = buildTrees(ground, quality, grad, riverPlan);
 scene.add(trees);
@@ -161,11 +167,15 @@ const trail = buildMarkers(ground, markers, grad, river.rocks); scene.add(trail.
 let rocks = null;
 if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for before/after shots
   const relief = await fetch((params.get('demdir') || 'data/dem/') + 'rock-relief.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  rocks = buildRocks({ demW, ground, waterAt, quality, grad, acts: acts.list, swingSites, markers, relief });
+  rocks = buildRocks({ demW, ground, waterAt, quality, grad, acts: acts.list, swingSites, markers, relief, clear: lmPlan ? lmPlan.clear : [] });
   scene.add(rocks.group);
   // the hiker, the moves and the dog stand on boulders; everything else keeps the bare ground
   player.ground = rocks.ground; player.waterAt = rocks.waterAt; moves.waterAt = rocks.waterAt; dog.ground = rocks.ground; dog.waterAt = rocks.waterAt;
 }
+// ?landmarks=0: the v0.9 valley without them, for before/after shots
+const landmarks = lmPlan ? buildLandmarks(lmPlan, { demW, ground, quality, grad, swingSites }) : null;
+if (landmarks) scene.add(landmarks.group);
+let shotPose = null, phoneCut = 0; // test / receipt hook: a fixed eye position + look-at, hiker and dog hidden
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
 // ---------- save / load (localStorage) ----------
@@ -535,19 +545,33 @@ function step(dt, draw = true) {
   updateMarkers(dt);
   if (demTerrain) demTerrain.update(player.pos.x, player.pos.z);
   placeCamera(dt, false);
+  if (shotPose) { camera.position.set(shotPose.x, shotPose.y, shotPose.z); camera.lookAt(shotPose.tx, shotPose.ty, shotPose.tz); }
   trail.update(dt, time);
   const pw = player.water;
   river.update(time, { inWater: pw.depth > 0.15, level: pw.level, x: player.pos.x, z: player.pos.z, speed: player.speed });
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
   if (jungle) for (const pk of jungle.update(dt, time, player.pos, camera)) junglePick(pk);
-  if (rocks) { rocks.update(dt, camera, time); if (jungle && quality === 'low') jungle.setTriBudget(jungle.triBase - Math.ceil(rocks.drawnTris / 500) * 500); } // phone tier: boulders come out of the jungle's triangle share
+  if (landmarks) landmarks.update(camera);
+  if (rocks) rocks.update(dt, camera, time);
+  // the jungle's triangle share pays for what is drawn on top of it: boulders (phone tier) and the landmark area you are in (both tiers)
+  if (jungle && (rocks || landmarks || phoneCut)) jungle.setTriBudget(jungle.triBase - phoneCut - Math.ceil((((rocks && quality === 'low') ? rocks.drawnTris : 0) + (landmarks ? landmarks.drawnTris * (quality === 'low' ? 2 : 1) : 0)) / 500) * 500); // phone: a landmark area takes twice its own triangles out of the jungle (it shrinks the jungle's near shell too), so it stays net-neutral // phone tier: boulders come out of the jungle's triangle share
   clouds.userData.face(camera);
   sea.material.uniforms.uTime.value = time;
   terrain.mesh.material.uniforms.uTime.value = time;
+  if (shotPose) { charMesh.visible = false; dog.mesh.visible = false; }
   if (!draw) { updateHud(dt); return; }
   renderer.render(scene, camera);
   stats.calls = renderer.info.render.calls; stats.triangles = renderer.info.render.triangles; stats.frames++;
+  // v0.10 phone frame governor: heavy terrain views (e.g. just before the first crossing) trim the jungle's share and the
+  // soaring birds so the phone budget (31 calls, 97k triangles) holds everywhere, not just at the three test spots
+  // (desktop high tier: the same trim keeps a margin under its 300k triangle ceiling)
+  if (jungle) {
+    const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 6000 : 12000;
+    if (stats.triangles > hiT) phoneCut = Math.min(cap, phoneCut + Math.min(1500, stats.triangles - hiT + 500)); // capped: the jungle keeps at least its far shell
+    else if (stats.triangles < loT && phoneCut > 0) phoneCut = Math.max(0, phoneCut - 250);
+    if (quality === 'low') { if (stats.calls > 31 && jungle.birdsOn) jungle.setBirds(false); else if (stats.calls < 30 && !jungle.birdsOn) jungle.setBirds(true); }
+  }
   updateHud(dt);
 }
 let last = performance.now();
@@ -656,6 +680,11 @@ window.__game = {
   dem: DEM ? demHooks() : null,
   jungle,
   rocks,
+  landmarks: landmarks ? { list: landmarks.list.map((l) => ({ id: l.id, name: l.name, x: l.x, z: l.z, face: l.face, conf: l.conf, view: l.view && { ...l.view } })), stats: landmarks.stats, clearance: landmarks.clearance, caves: landmarks.caves, get shotOn() { return !!shotPose; }, get heroShown() { return charMesh.visible && dog.mesh.visible; },
+    // stand at a landmark's matched camera spot (or any {x,y,z,tx,ty,tz}); the hiker waits 2 m behind so the terrain, jungle and rocks stream in around it
+    shot(v) { if (typeof v === 'string') v = landmarks.by[v].view; if (!v) { shotPose = null; charMesh.visible = true; dog.mesh.visible = true; return null; }
+      const dx = v.tx - v.x, dz = v.tz - v.z, dl = Math.hypot(dx, dz) || 1; goTo(v.x - dx / dl * 2, v.z - dz / dl * 2);
+      shotPose = { x: v.x, y: v.y, z: v.z, tx: v.tx, ty: v.ty, tz: v.tz }; return { ...shotPose }; } } : null,
   get scene() { return scene; },
   get camera() { return camera; },
   reachable(x, z) { return trailPlan.isReachable(x, z); },

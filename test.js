@@ -996,6 +996,33 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(log.length === 0, 'rocks: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
+  // ---------- v0.10 real landmarks ----------
+  console.log('v0.10 real landmarks (docs/landmarks.md)');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?quality=high&terrain=dem&reset=1');
+    const L = await page.evaluate(() => { const g = window.__game, lm = g.landmarks; return { list: lm.list, st: lm.stats(), cl: lm.clearance(), caves: lm.caves }; });
+    const by = Object.fromEntries(L.list.map((l) => [l.id, l])), need = ['sea-cave', 'beach', 'warning-sign', 'junction-sign', 'bamboo', 'picnic-shelter', 'coffee-ruins', 'first-crossing', 'second-crossing', 'stone-walls', 'falls'];
+    const posesOk = L.list.every((l) => l.view && ['x', 'y', 'z', 'tx', 'ty', 'tz'].every((k) => Number.isFinite(l.view[k])) && Number.isFinite(l.face));
+    ok(need.every((id) => by[id]) && posesOk, L.list.length + ' landmarks placed, each with a matched camera spot and heading: ' + L.list.map((l) => l.id + ' ' + Math.round(l.face) + '°').join(', '));
+    const near = (l, x, z) => Math.hypot(l.x - x, l.z - z);
+    ok(near(by.falls, 1966.6, 3009.4) < 80 && near(by['first-crossing'], 2035.4, 1700.6) < 8 && near(by['second-crossing'], 2052.0, 2621.8) < 10,
+      'falls ' + near(by.falls, 1966.6, 3009.4).toFixed(0) + ' m from the OSM falls node; first crossing ' + near(by['first-crossing'], 2035.4, 1700.6).toFixed(1) + ' m from the OSM trail/stream shared node; second crossing ' + near(by['second-crossing'], 2052.0, 2621.8).toFixed(1) + ' m from the OSM stepping stones');
+    ok(by['sea-cave'].x < 1600 && L.caves.length === 2 && L.caves.every((c) => Number.isFinite(c.y0) && c.y0 < 6), 'sea caves: main cave at the west (south-west) end of the beach (x ' + by['sea-cave'].x.toFixed(0) + '), mouth floors ' + L.caves.map((c) => c.y0.toFixed(1)).join(' / ') + ' m above sea level');
+    ok(L.st.culms >= 150 && L.st.wallStones >= 100 && L.cl.kinds.chimney === 1 && L.cl.kinds.shelter === 4, 'bamboo stand of ' + L.st.culms + ' culms, ' + L.st.wallStones + ' stacked wall stones, chimney + shelter built (' + L.st.areas.map((a) => a.name + ' ' + a.tris + ' tris').join(', ') + ')');
+    ok(L.cl.trail >= 2.0 && L.cl.swing >= 12 && L.cl.crossing >= 6, 'landmarks keep clear: nearest standing piece ' + L.cl.trail.toFixed(2) + ' m from the trail centre (≥2), ' + L.cl.swing.toFixed(1) + ' m from a rope swing (≥12), ' + L.cl.crossing.toFixed(1) + ' m from a crossing (≥6)');
+    const sh = await page.evaluate(() => { const g = window.__game, lm = g.landmarks; lm.shot('falls'); g.advance(1 / 30, 3, true); const on = { shot: lm.shotOn, hero: lm.heroShown, cam: g.camPos, v: lm.list.find((l) => l.id === 'falls').view };
+      lm.shot(null); g.advance(1 / 30, 3, true); return { on, off: { shot: lm.shotOn, hero: lm.heroShown } }; });
+    ok(sh.on.shot && !sh.on.hero && Math.hypot(sh.on.cam.x - sh.on.v.x, sh.on.cam.z - sh.on.v.z) < 0.01 && !sh.off.shot && sh.off.hero, 'landmark camera hook: eye at the matched spot with hiker + dog hidden, then back to the normal camera');
+    ok(log.length === 0, 'landmarks: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+    const ph = await open(browser, 390, 844, '?quality=low&terrain=dem&reset=1', true), rows = [];
+    for (const id of ['sea-cave', 'bamboo', 'coffee-ruins', 'first-crossing', 'stone-walls', 'falls']) {
+      const r = await ph.page.evaluate((id) => { const g = window.__game, v = g.landmarks.list.find((l) => l.id === id).view; g.teleport(v.x, v.z); g.cam.yaw = Math.atan2(v.tx - v.x, v.tz - v.z); g.cam.pitch = 0.08; for (let i = 0; i < 30; i++) g.advance(1 / 30, 1, true); return { id, calls: g.stats.calls, tris: g.stats.triangles }; }, id); // 30 drawn frames, as in play
+      rows.push(r);
+    }
+    ok(rows.every((r) => r.calls <= 31 && r.tris <= 97000) && ph.log.length === 0, '390 low phone budget at the landmarks: ' + rows.map((r) => r.id + ' ' + r.calls + '/' + r.tris).join(', ') + ' (≤31 calls, ≤97k tris)');
+    await ph.ctx.close();
+  }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

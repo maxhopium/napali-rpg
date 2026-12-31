@@ -213,6 +213,8 @@ export function makeTerrainMaterial(river) {
     uniforms: {
       uSun: { value: SUN }, uFog: { value: FOG_COLOR }, uFogD: { value: FOG_DENSITY }, uTime: { value: 0 },
       uRiver: { value: makeRiverTexture(river) }, uRiverZ: { value: new THREE.Vector2(RIVER_TEX_Z0, RIVER_TEX_Z1) },
+      // v0.10: an open sand beach along a shoreline polyline (3 points), uBeachW m deep; width 0 = off
+      uBeachA: { value: new THREE.Vector2() }, uBeachB: { value: new THREE.Vector2() }, uBeachC: { value: new THREE.Vector2() }, uBeachW: { value: 0 },
     },
     vertexShader: /* glsl */ `
       attribute float aVar;
@@ -225,7 +227,9 @@ export function makeTerrainMaterial(river) {
     fragmentShader: /* glsl */ `
       uniform vec3 uSun; uniform vec3 uFog; uniform float uFogD; uniform float uTime;
       uniform sampler2D uRiver; uniform vec2 uRiverZ;
+      uniform vec2 uBeachA; uniform vec2 uBeachB; uniform vec2 uBeachC; uniform float uBeachW;
       varying vec3 vW; varying vec3 vN; varying float vVar;
+      float segD(vec2 p, vec2 a, vec2 b){ vec2 e = b - a; float t = clamp(dot(p - a, e) / max(dot(e, e), 1e-3), 0.0, 1.0); return length(p - a - e*t); }
       void main(){
         vec3 N = normalize(vN);
         float slope = 1.0 - N.y;
@@ -233,11 +237,13 @@ export function makeTerrainMaterial(river) {
         // palette (display-space colours)
         vec3 grassL = vec3(0.50,0.82,0.30), grassS = vec3(0.17,0.50,0.43);
         vec3 mossL  = vec3(0.33,0.68,0.27), mossS  = vec3(0.13,0.40,0.41);
-        vec3 rockL  = vec3(0.58,0.44,0.32), rockS  = vec3(0.22,0.24,0.30);
+        vec3 rockL  = vec3(0.58,0.44,0.32), rockS  = vec3(0.20,0.235,0.23); // v0.10: wet grey-green basalt in shadow (falls wall reference)
         vec3 sandL  = vec3(0.97,0.89,0.66), sandS  = vec3(0.76,0.70,0.62);
         float steep = smoothstep(0.25, 0.40, slope + vVar*0.10);
         float rock  = smoothstep(0.66, 0.72, slope + vVar*0.30);
         float sand  = 1.0 - smoothstep(1.6, 2.6, h + vVar*0.6);
+        if (uBeachW > 0.0) { float bd = min(segD(vW.xz, uBeachA, uBeachB), segD(vW.xz, uBeachB, uBeachC));
+          sand = max(sand, (1.0 - smoothstep(uBeachW*0.75, uBeachW, bd + vVar*6.0)) * (1.0 - smoothstep(5.0, 7.5, h)) * (1.0 - smoothstep(0.22, 0.34, slope))); }
         vec3 L = mix(grassL, mossL, steep); vec3 S = mix(grassS, mossS, steep);
         L = mix(L, rockL, rock); S = mix(S, rockS, rock);
         L = mix(L, sandL, sand); S = mix(S, sandS, sand);

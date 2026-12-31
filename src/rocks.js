@@ -83,6 +83,7 @@ export function buildRocks(o) {
     if (s.trunk) keep.push({ x: s.trunk.x, z: s.trunk.z, r: 6 }); }
   for (const a of acts) { if (/cairn|slide|uncle|aunty|beach|falls-view/.test(a.kind)) keep.push({ x: a.x, z: a.z, r: a.kind === 'slide' ? 14 : 6 }); }
   for (const m of markers) keep.push({ x: m.x, z: m.z, r: 5 });
+  for (const c of o.clear || []) keep.push({ x: c.x, z: c.z, r: c.r });
   for (const h of demW.rocks || []) keep.push({ x: h.x, z: h.z, r: h.r + 1.4 });
   const swimPools = demW.pools.filter((p) => p.kind === 'pool');
   const cross = demW.crossings;

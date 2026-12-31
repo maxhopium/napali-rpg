@@ -270,7 +270,7 @@ export class LoopGame {
       this._p.set(it.x, it.y + Math.sin(tm * 2.2 + it.x) * 0.12, it.z); this._q.setFromEuler(this._e.set(0.3, tm * 1.6 + it.z, 0)); this._s.set(sc, sc * (it.kind === 'shell' ? 0.6 : 1), sc);
       this._m.compose(this._p, this._q, this._s); this.pick.setMatrixAt(n, this._m); this.pick.setColorAt(n, this._c.set(ITEMS[it.kind].color)); n++;
     }
-    this.pick.count = n; this.pick.instanceMatrix.needsUpdate = true; if (this.pick.instanceColor) this.pick.instanceColor.needsUpdate = true;
+    this.pick.count = n; this.pick.visible = n > 0; this.pick.instanceMatrix.needsUpdate = true; // v0.10: an empty instanced mesh still costs a draw call if (this.pick.instanceColor) this.pick.instanceColor.needsUpdate = true;
     // amulets: slow spin + a glint that sweeps by every few seconds; collected ones pop (scale burst) then vanish
     const na = [0, 0], reach = this.quality === 'low' ? 45 : 80;
     const putA = (it, sc, spin, glint) => { const m = this.am[it.rare ? 1 : 0], i = na[it.rare ? 1 : 0]++; if (i >= m.instanceMatrix.count) return;
@@ -280,7 +280,7 @@ export class LoopGame {
       putA(it, it.rare ? 1.0 : 0.6, this.freeze ? 0 : tm * 0.9 + it.ph, 1 + 0.9 * Math.pow(Math.max(0, Math.sin(tm * 1.1 + it.ph * 3)), 30)); }
     this.popping = this.popping.filter((q) => (q.t += dt) < 0.4);
     for (const q of this.popping) { const k = q.t / 0.4; putA({ ...q.it, y: q.it.y + k * 0.9 }, (q.it.rare ? 1.0 : 0.6) * (1 + 1.6 * Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.5)) * (1 - k * k), tm * 9, 1.8); }
-    this.am.forEach((m, i) => { m.count = na[i]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+    this.am.forEach((m, i) => { m.count = na[i]; m.visible = na[i] > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
     // gully falls: an uncontrolled drop of 4 m or more (not a slide or a rope swing)
     const unctl = ctx.air || this.player.state === 'Sliding';
     if (unctl) { if (!this.fall.on) { this.fall.on = true; this.fall.drop = 0; } this.fall.drop += Math.max(0, this.fall.prevY - p.y); }
