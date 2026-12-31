@@ -48,6 +48,7 @@ export function sfx(name, arg = 0) {
     case 'tick': { const f = 520 * Math.pow(2, Math.min(14, arg) * 2 / 12); osc('triangle', f, f * 1.02, 0.11, 0.22, t); osc('sine', f * 2, f * 2, 0.06, 0.07, t); break; }
     case 'lost': osc('sine', 420, 230, 0.35, 0.12, t); break;
     case 'jump': osc('triangle', 260, 520, 0.12, 0.12, t); break;
+    case 'bark': for (const d of [0, 0.17]) { osc('square', 560, 240, 0.08, 0.16, t + d); burst('bandpass', 1300, 450, 2.2, 0.07, 0.32, t + d, 0.004); } break;
     case 'stumble': osc('square', 180, 120, 0.12, 0.06, t); osc('square', 150, 100, 0.12, 0.06, t + 0.13); break;
   }
 }

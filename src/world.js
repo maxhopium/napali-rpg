@@ -284,7 +284,7 @@ export function makeToonGradient() {
 }
 
 export function buildTrees(ground, quality, gradientMap, river = null, opts = {}) {
-  const COUNT = opts.count || (quality === 'high' ? 700 : 222); // low: 70 fewer clumps pays for the seven banyans (see README budget)
+  const COUNT = opts.count || (quality === 'high' ? 700 : 185); // v0.6: phone count trimmed to pay for the hero + dog // low: 70 fewer clumps pays for the seven banyans (see README budget)
   const geo = new THREE.IcosahedronGeometry(1, 1);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const outMat = new THREE.MeshBasicMaterial({ color: 0x173b33, side: THREE.BackSide });

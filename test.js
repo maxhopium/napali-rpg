@@ -1,4 +1,4 @@
-// Automated checks for the Nāpali v0.5 prototype.
+// Automated checks for the Nāpali v0.6 prototype.
 // Usage: python3 -m http.server 8737 (in this folder), then: node test.js
 // Needs playwright-core (PLAYWRIGHT_CORE env or the default path below) and Chrome.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
@@ -682,9 +682,93 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       rows.push({ where, fps: f.fps, calls: inf.calls, tris: inf.triangles, leaves: ch.leaves });
       console.log('  ' + w + 'x' + h + ' ' + inf.quality + ' at the ' + where + ': ' + f.fps.toFixed(1) + ' fps (3 s), ' + inf.calls + ' draw calls, ' + inf.triangles + ' triangles, ' + ch.leaves + ' terrain chunks');
     }
-    if (mobile) ok(rows.every((r) => r.calls <= 33 && r.tris <= 97000), '390 low phone budget held on the real valley (≤33 calls, ≤97k tris): ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris).join(', '));
+    if (mobile) ok(rows.every((r) => r.calls <= 31 && r.tris <= 97000), '390 low phone budget held on the real valley with hero + dog + roosters (≤31 calls, ≤97k tris): ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris).join(', '));
     else ok(rows.every((r) => r.calls < 100 && r.tris < 300000), '1280 high under budget on the real valley (<100 calls, <300k tris): ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris).join(', '));
     ok(log.length === 0, w + ' perf run: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+
+  console.log('Hero + dog sidekick (v0.6)');
+  for (const [w, h, mobile, q] of [[1280, 800, false, '?manual=1&reset=1&quality=high&terrain=dem'], [390, 844, true, '?manual=1&reset=1&quality=low&terrain=dem']]) {
+    const { ctx, page, log } = await open(browser, w, h, q, mobile);
+    const tag = w + ' ' + (mobile ? 'low' : 'high');
+    const look = await page.evaluate(() => { const g = window.__game; return { h: g.hikerHeight, meshes: g.hero.meshes, tris: g.hero.tris }; });
+    ok(Math.abs(look.h - 1.7) < 0.03 && look.meshes.length === 2 && look.meshes.every((m) => m.skinned) && look.meshes.map((m) => m.name).join() === 'hero,hero-ink',
+      tag + ': hero is ' + look.h.toFixed(3) + ' m tall, one skinned mesh + its ink hull (' + look.tris + ' tris), the old capsule hiker is gone');
+    // every animation state plays, with its own motion signature
+    const an = await page.evaluate(() => {
+      const g = window.__game, H = g.hero, r = {}, span = (fn, n) => { let lo = 1e9, hi = -1e9; for (let i = 0; i < n; i++) { g.advance(1 / 30, 1, false); const v = fn(); lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi - lo; };
+      const t0 = g.dem.trailPoint(40); g.teleport(t0.x, t0.z); H.nextVariation = 999; g.advance(1 / 30, 40, false);
+      r.idle = { anim: H.anim, bob: span(() => H.hips.y, 120) };
+      H.play('hairpush'); g.advance(1 / 30, 9, false); const hr = H.handR, hp = g.pos; r.hair = { anim: H.anim, handAboveHead: hr.y - (hp.y + 1.45) };
+      g.advance(1 / 30, 25, false); r.hairEnd = H.anim;
+      H.nextVariation = 0.5; g.advance(1 / 30, 30, false); r.autoVar = H.played.hairpush;
+      H.nextVariation = 999; g.advance(1 / 30, 35, false);
+      const tp = g.dem.trailPoint(60); g.cam.yaw = Math.atan2(tp.x - g.pos.x, tp.z - g.pos.z);
+      g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 30, false); r.walk = { anim: H.anim, bounce: span(() => H.hips.y, 36) / 1.7 };
+      g.setVirtualInput({ f: 1, s: 0, sprint: true }); g.advance(1 / 30, 30, false); r.run = { anim: H.anim, bounce: span(() => H.hips.y, 15) / 1.7 };
+      g.setVirtualInput(null); g.advance(1 / 30, 40, false);
+      g.press('jump'); g.advance(1 / 30, 3, false); r.jump = H.anim; g.advance(1 / 30, 40, false);
+      H.forceCrouch(true); g.advance(1 / 30, 4, false); r.crouch = { anim: H.anim, drop: span(() => -H.hips.y, 30) }; const lowH = H.hips.y; H.forceCrouch(false); g.advance(1 / 30, 30, false); r.crouch.depth = H.hips.y - lowH;
+      H.play('dance'); g.advance(1 / 30, 5, false); r.dance = H.anim; g.advance(1 / 30, 90, false);
+      H.play('tada'); g.advance(1 / 30, 5, false); r.tada = H.anim; g.advance(1 / 30, 60, false);
+      return r;
+    });
+    ok(an.idle.anim === 'idle' && an.idle.bob > 0.008 && an.idle.bob < 0.06, tag + ': idle plays: weight shift + breathing, hips move ' + (an.idle.bob * 100).toFixed(1) + ' cm');
+    ok(an.hair.anim === 'hairpush' && an.hair.handAboveHead > -0.05 && an.hairEnd === 'idle' && an.autoVar >= 2, tag + ': hair push-back plays (right hand ' + (an.hair.handAboveHead * 100).toFixed(0) + ' cm from the hairline), ends in ~1 s, and comes up on its own while idling');
+    ok(an.walk.anim === 'walk' && an.walk.bounce > 0.025 && an.walk.bounce < 0.1, tag + ': walk plays, springy bounce ' + (an.walk.bounce * 100).toFixed(1) + '% of height');
+    ok(an.run.anim === 'run' && an.run.bounce > 0.015 && an.run.bounce < 0.08, tag + ': run plays, bounce ' + (an.run.bounce * 100).toFixed(1) + '% of height');
+    ok(an.jump === 'jump', tag + ': jump takeoff plays');
+    ok(an.crouch.anim === 'crouch' && an.crouch.depth > 0.12 * 1.7 * 0.8, tag + ': crouch plays, bobbing ' + (an.crouch.drop * 100).toFixed(0) + ' cm, dropping ' + (an.crouch.depth / 1.7 * 100).toFixed(0) + '% of height');
+    ok(an.dance === 'dance' && an.tada === 'tada', tag + ': dance (forearm roll) and ta-da play');
+    // emotes come from combo milestones and never block input
+    const em = await page.evaluate(() => {
+      const g = window.__game, H = g.hero, r = {};
+      g.advance(1 / 30, 20, false); H.comboAdd('a'); H.comboAdd('b'); H.comboAdd('c'); r.pending3 = H.pending; g.advance(1 / 30, 2, false); r.at3 = H.anim;
+      g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 2, false); r.cancel = { anim: H.anim, emote: H.emote, speed: g.speed }; g.setVirtualInput(null); g.advance(1 / 30, 40, false);
+      H.comboEnd(); for (let i = 0; i < 5; i++) H.comboAdd('m' + i); g.advance(1 / 30, 2, false); r.at5 = H.anim;
+      g.press('jump'); g.advance(1 / 30, 2, false); r.jumpCancel = { anim: H.anim, emote: H.emote, mode: g.move.mode }; g.advance(1 / 30, 40, false);
+      return r;
+    });
+    ok(em.pending3 === 'dance' && em.at3 === 'dance' && em.at5 === 'tada', tag + ': combo ×3 → goofy dance, combo ×5 → ta-da');
+    ok(em.cancel.emote === null && em.cancel.anim === 'walk' && em.jumpCancel.emote === null && em.jumpCancel.mode === 'air', tag + ': moving or jumping cancels an emote at once (walk ' + em.cancel.speed.toFixed(2) + ' m/s on the 2nd frame, jump airborne)');
+    // dog: follows at 2-4 m along the trail, catches up / teleports, sniffs, waits at a swing, barks at roosters
+    const dg = await page.evaluate(() => {
+      const g = window.__game, d = g.dem, D = g.dog, r = {};
+      const b = d.trailPoint(30); g.teleport(b.x, b.z); D.place(b.x - 1.5, b.z - 1.5); g.advance(1 / 30, 10, false);
+      let i = 30; const ds = [];
+      for (let s = 0; s < 20 * 15; s++) { const p = g.pos, a = d.trailArc(p.x, p.z); if (a && a.d < 10) i = Math.max(i, Math.round(a.s / 2)); const q = d.trailPoint(i + 3);
+        g.cam.yaw = Math.atan2(q.x - p.x, q.z - p.z); g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 15, 1, false); if (s > 30 && s % 5 === 0) ds.push(D.dist); }
+      g.setVirtualInput(null); ds.sort((a, b) => a - b); r.follow = { med: ds[ds.length >> 1], p90: ds[Math.floor(ds.length * 0.9)], max: ds[ds.length - 1], walked: i * 2 };
+      const far = d.trailPoint(i + 12); g.teleport(far.x, far.z); g.advance(1 / 15, 90, false); r.catch = { dist: D.dist, tp: D.stats.teleports };
+      const tp0 = D.stats.teleports, far2 = d.trailPoint(i + 60); g.teleport(far2.x, far2.z); g.advance(1 / 15, 15, false); r.tele = { dist: D.dist, n: D.stats.teleports - tp0 };
+      // idle somewhere quiet (no rooster to bark at nearby)
+      let qi = 200; while (qi < d.trailN - 1 && g.roosters.list.some((c) => Math.hypot(c.x - d.trailPoint(qi).x, c.z - d.trailPoint(qi).z) < 25)) qi += 10;
+      const qp = d.trailPoint(qi); g.teleport(qp.x, qp.z); D.place(qp.x - 2, qp.z - 1);
+      const sn0 = D.stats.sniffs; let sniffSeen = false; for (let k = 0; k < 15 * 14; k++) { g.advance(1 / 15, 1, false); if (D.state === 'sniff') sniffSeen = true; } r.sniff = { n: D.stats.sniffs - sn0, seen: sniffSeen, dist: D.dist };
+      const s0 = g.swings[0]; g.teleport(s0.grabAt.x, s0.grabAt.z); D.place(s0.grabAt.x + 3, s0.grabAt.z + 3); g.advance(1 / 30, 5, false); g.action(); let waitD = 99, waitSeen = 0, wet = 0;
+      for (let k = 0; k < 30 * 5; k++) { g.advance(1 / 30, 1, false); if (D.state === 'wait') { waitSeen++; const wa = D.waitAt; waitD = Math.hypot(D.pos.x - wa.x, D.pos.z - wa.z); } if (D.paddling) wet++; }
+      r.swing = { mode: g.swing.mode, waitSeen, waitD, wet, deck: Math.hypot(D.pos.x - s0.grabAt.x, D.pos.z - s0.grabAt.z) };
+      g.action(); g.advance(1 / 30, 120, false);
+      const rs = g.roosters.list, k0 = rs.findIndex((c) => c.state === 'idle'), c = rs[k0], b0 = D.stats.barks, aud0 = g.audio.played.bark || 0;
+      g.teleport(c.x + 4, c.z); D.place(c.x + 3, c.z + 0.5); let bubble = false;
+      for (let k = 0; k < 30 * 2; k++) { g.advance(1 / 30, 1, false); if (D.barkShown) bubble = true; }
+      r.bark = { n: D.stats.barks - b0, sfx: (g.audio.played.bark || 0) - aud0, flights: g.roosters.list[k0].flights, moved: Math.hypot(g.roosters.list[k0].x - c.x, g.roosters.list[k0].z - c.z), bubble };
+      return r;
+    });
+    ok(dg.follow.med >= 1.8 && dg.follow.med <= 4.5 && dg.follow.max <= 8, tag + ': dog follows the walking hero along ' + dg.follow.walked + ' m of trail: median ' + dg.follow.med.toFixed(1) + ' m, 90th pct ' + dg.follow.p90.toFixed(1) + ' m, max ' + dg.follow.max.toFixed(1) + ' m');
+    ok(dg.catch.dist <= 5 && dg.tele.n >= 1 && dg.tele.dist <= 5, tag + ': left 24 m behind it runs to catch up (' + dg.catch.dist.toFixed(1) + ' m after 6 s); 120 m behind it teleports (' + dg.tele.dist.toFixed(1) + ' m)');
+    ok(dg.sniff.n >= 1 && dg.sniff.seen && dg.sniff.dist < 8, tag + ': while the hero idles the dog sniffs around (' + dg.sniff.n + ' spots in 14 s, stays within ' + dg.sniff.dist.toFixed(1) + ' m)');
+    ok(dg.swing.waitSeen > 30 && dg.swing.waitD < 1 && dg.swing.wet === 0 && dg.swing.deck < 3, tag + ': during a rope swing (' + dg.swing.mode + ') the dog waits at the deck, ' + dg.swing.deck.toFixed(1) + ' m from the grab spot, dry');
+    ok(dg.bark.n >= 1 && dg.bark.sfx >= 1 && dg.bark.flights >= 1 && dg.bark.moved > 4 && dg.bark.bubble, tag + ': dog barks at a rooster (WebAudio bark + bubble), the rooster flutters ' + dg.bark.moved.toFixed(1) + ' m away');
+    ok(log.length === 0, tag + ': 0 console errors in the hero + dog checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  for (const [w, h, mobile] of [[390, 844, true], [768, 1024, true], [1280, 800, false]]) {
+    const { ctx, page, log } = await open(browser, w, h, '?terrain=dem', mobile);
+    await page.waitForTimeout(1500);
+    const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight, dog: !!window.__game.dog }));
+    ok(ov.sw <= ov.iw && ov.sh <= ov.ih && ov.dog && log.length === 0, w + 'x' + h + ': hero + dog build loads with no overflow and 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
   await browser.close();

@@ -1,4 +1,4 @@
-# Nāpali · Hanakāpīʻai Valley (v0.4 prototype)
+# Nāpali · Hanakāpīʻai Valley (v0.6 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
 Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a waterfall) and a
@@ -201,7 +201,10 @@ sea, and exponential fog handles the distance.
 - `index.html`, `style.css`: page, HUD (stamina, skills, toast, current hint, lookout teaser), joystick and sprint button
 - `src/main.js`: renderer, input, collision-aware follow camera, HUD, save/load, loop, test hooks (`window.__game`)
 - `src/world.js`: metric height field, warped terrain grid, terrain cel shader, instanced tree clumps, sky gradient, anime clouds, sea shader
-- `src/player.js`: stylized 1.7 m hiker (merged body + outline, arms, legs, scarf tail), movement, stamina, skills and climb/swim poses
+- `src/player.js`: movement, stamina, skills and the base climb/swim/wade poses (the v0.2–v0.5 capsule hiker builder was removed in v0.6)
+- `src/hero.js`: the v0.6 hero (skinned mesh + ink hull) and his procedural animation layer
+- `src/dog.js`: the dog sidekick and the instanced roosters
+- `src/rig.js`: primitives → one skinned vertex-coloured mesh, outline hulls, spring bones
 - `src/river.js`: river water ribbon shader, falls and cascades, mist billboards, splash ripples, and the depth/current query
 - `src/trail.js`: reachable trail-marker planning, cairns, lookout pennant, sparkle burst
 - `src/swing.js`: rope-swing sites, launch decks, rope mesh (knot + tassel), pendulum / projectile / landing logic, swing pose
@@ -275,3 +278,39 @@ the grid and mpp, `features.json` with the same keys in local metres) into a fol
   slide slopes, cairns, the fishing-pole uncle and the potluck aunty (idle figures, no dialogue), a falls viewpoint.
 
 `node shots.js --dem` saves `shots/topo-compare.png`, `shots/beach-390.png` and `shots/falls-far.png`.
+
+## v0.6: the hero and his dog
+
+**The hero.** A stylized cel-shaded teen, 1.70 m: a big, messy, shoulder-length mop of brown curls (about 50 curl
+lumps on 7 spring bones, so it bounces), a white tee under an oversized, unzipped olive bomber (ribbed collar, cuffs
+and waistband; the hem and sleeve cuffs are spring bones that flap and lag), loose black cargo pants with side pockets,
+and bare feet. Everything is built from code primitives into **one skinned mesh + one ink hull = 2 draw calls**
+(29 bones). The old capsule hiker, scarf and backpack are gone.
+
+**Animation** (`src/hero.js`, layered sines + springs on a small skeleton: hips, spine, chest, neck, head, upper/lower
+arms, hands, upper/lower legs, feet):
+- Idle: wide flat-footed stance, soft knees, slumped shoulders, loose hanging arms, a weight shift every ~2.6 s,
+  breathing bob, slow head tilt. Every 8–15 s: the right hand pushes the curls back (~1 s, head dips to meet it, then
+  tips back and right; the curls bounce).
+- Walk: 0.6 s steps (1.2 s cycle at 1.4 m/s, scaled to speed), springy bounce, heel-to-toe, shoulder sway,
+  loose pendulum arms with lagging sleeves. Run: 0.25 s steps at sprint speed, on the balls of the feet with the knees
+  never straight, low fast elbow pumps at ~90° with floppy hands, forward pitch.
+- Jump: deep knee load, arms back, push off the balls of the feet, arms drag down in flight, sink + head dip on landing.
+- Crouch (before a slide or dive): 0.5 s bobbing half-squat dropping ~13% of height, torso lean, heels up, arms bowed.
+- Emotes: goofy forearm-roll dance at combo ×3 and on swing landings / combo landings; arms-wide "ta-da" at combo ×5,
+  ×10… and the first time you reach the falls viewpoint. Emotes never block input: any movement cancels them.
+- Climb, swim, wade, slide, dive and rope swing keep their old poses, with the floppy layer on top (soft elbows and
+  knees, springy hair, sleeves and hem).
+- The legacy limb names in the older pose code (`armL`/`legL`) drive the hero's right-side (−x) bones.
+
+**The dog.** A small, short-legged tan-and-white dog (white chest, paws, blaze and tail tip, perky ears), one skinned
+mesh with its outline baked in as an inverted hull (1 draw call). It trots 2–4 m behind, gallops to catch up, teleports
+beside you if it ends up more than 40 m away or stuck, sniffs around while you stand still, waits at the deck while you
+swing, and paddles across water. **Roosters** stand along the trail (5 on phones, 7 on desktop, one instanced mesh,
+only the ones within 70 m drawn); the dog barks at one that's close (WebAudio bark + a "Woof!" bubble) and it flutters off.
+
+**Budget.** Hero 2 calls (≈6.6k tris incl. outline on low), dog 1 call (≈2.1k), roosters 1 call (≈840 tris each).
+To pay for them on phones the low-quality tree count went from 222 to 185 (procedural) and from 150 to 118 (real valley).
+
+`node shots.js --hero stills|turntable|anims|dog` saves `shots/hero-1280.png`, `shots/hero-390.png`,
+`shots/hero-turntable.mp4`, `shots/hero-anims.mp4` and `shots/dog-follow.mp4`.

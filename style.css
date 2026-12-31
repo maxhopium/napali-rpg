@@ -81,3 +81,7 @@ body.touch #grab.show{display:block}
 #slide{right:calc(max(22px,env(safe-area-inset-right)) + 96px);bottom:calc(max(40px,env(safe-area-inset-bottom)) + 86px)}
 #jump.on{background:#9fe3ea}
 body.touch #jump,body.touch #slide{display:block}
+
+/* v0.6: the dog's bark bubble (positioned over its head each frame) */
+#bark { position: fixed; left: 0; top: 0; padding: 3px 9px; border-radius: 12px; background: #fffdf6; color: #14213a; font: 700 13px/1.2 system-ui, sans-serif; border: 2px solid #14213a; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 6; white-space: nowrap; }
+#bark.show { opacity: 1; }

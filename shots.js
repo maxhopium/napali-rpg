@@ -1,4 +1,4 @@
-// Saves the QA screenshots and clips. node shots.js [--dem | --clip | --rope | --rope-clip | --combo | --combo-clip]
+// Saves the QA screenshots and clips. node shots.js [--hero stills|turntable|anims|dog | --dem | --clip | --rope | --rope-clip | --combo | --combo-clip]
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
 const fs = require('fs'); const { execSync } = require('child_process');
 const BASE = process.env.BASE || 'http://127.0.0.1:8737/index.html';
@@ -10,7 +10,7 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
     const page = await ctx.newPage(); const errs = [];
     page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.text()); });
     page.on('pageerror', (e) => errs.push(e.message));
-    if (!/terrain=/.test(q) && !process.argv.includes('--dem')) q += (q.includes('?') ? '&' : '?') + 'terrain=procedural';
+    if (!/terrain=/.test(q) && !process.argv.includes('--dem') && !process.argv.includes('--hero')) q += (q.includes('?') ? '&' : '?') + 'terrain=procedural';
     await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     return { ctx, page, errs };
   };
@@ -18,6 +18,85 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
   // rope swing helpers: stand at the deck, grab, swing, let go at the sweet spot
   const ROPE = process.argv.includes('--rope') || process.argv.includes('--rope-clip');
   // v0.4 combo shots: swing release -> run -> running slide -> slide dive, combo climbing
+  if (process.argv.includes('--hero')) {
+    // v0.6 receipts: node shots.js --hero [stills|turntable|anims|dog]
+    const which = process.argv[process.argv.indexOf('--hero') + 1] || 'stills';
+    const clean = (page) => page.addStyleTag({ content: 'body > :not(#c):not(#bark):not(#cap) { visibility: hidden !important; } #cap { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 4px 14px; border-radius: 14px; background: rgba(20,33,58,.78); color: #fff; font: 700 18px/1.3 system-ui, sans-serif; letter-spacing: .02em; }' });
+    const record = async (page, name, frames, fps, stepFn) => {
+      const dir = 'shots/frames/' + name; fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < frames; i++) { await page.evaluate(stepFn, [i, fps]); await page.screenshot({ path: dir + '/' + String(i).padStart(4, '0') + '.png' }); }
+      execSync('ffmpeg -y -loglevel error -framerate ' + fps + ' -i ' + dir + '/%04d.png -c:v libx264 -pix_fmt yuv420p -crf 22 -movflags +faststart shots/' + name + '.mp4');
+      fs.rmSync(dir, { recursive: true, force: true });
+      console.log(name + '.mp4', frames + ' frames @ ' + fps + ' fps');
+    };
+    // a quiet stretch of trail near the beach with an open view, and a camera that frames the hero
+    const setup = (page) => page.evaluate(() => {
+      const g = window.__game, d = g.dem, p = d.trailPoint(22), q = d.trailPoint(26);
+      g.teleport(p.x, p.z); g.facing = Math.atan2(q.x - p.x, q.z - p.z); g.dog.place(p.x + 1.8, p.z - 1.2); g.hero.nextVariation = 999;
+      window.__frame = (yawOff, dist, h, look) => { const P = g.pos, f = g.facing + yawOff; g.debugView(P.x + Math.sin(f) * dist, P.y + h, P.z + Math.cos(f) * dist, P.x, P.y + look, P.z); };
+      window.__cap = (t) => { let c = document.getElementById('cap'); if (!c) { c = document.createElement('div'); c.id = 'cap'; document.body.appendChild(c); } c.textContent = t; c.style.display = t ? '' : 'none'; };
+      g.advance(1 / 30, 45, false);
+    });
+    if (which === 'stills') {
+      for (const [w, h, mobile, name] of [[1280, 800, false, 'hero-1280.png'], [390, 844, true, 'hero-390.png']]) {
+        const { ctx, page, errs } = await mk(w, h, mobile, '?manual=1&reset=1' + (mobile ? '&quality=low' : '&quality=high'));
+        await setup(page);
+        await page.evaluate(() => { const g = window.__game; g.cam.yaw = g.facing + Math.PI * 0.82; g.cam.pitch = 0.08; g.advance(1 / 30, 20); });
+        await page.waitForTimeout(300); await page.screenshot({ path: 'shots/' + name }); console.log(name, errs.length, 'errors'); await ctx.close();
+      }
+    } else {
+      const { ctx, page, errs } = await mk(720, 720, false, '?manual=1&reset=1&quality=high');
+      await setup(page); await clean(page);
+      if (which === 'turntable') {
+        await record(page, 'hero-turntable', 144, 24, ([i, fps]) => { const g = window.__game; g.advance(1 / fps, 1, false); window.__frame(i / 144 * Math.PI * 2, 2.9, 1.15, 0.92); });
+      } else if (which === 'anims') {
+        // idle -> hair push -> walk -> run -> jump -> crouch -> dance -> ta-da (each frame advances 1/24 s of game time)
+        const plan = [['idle', 48], ['hair push', 30], ['', 10], ['walk', 60], ['run', 46], ['', 14], ['jump', 26], ['crouch', 26], ['', 8], ['dance', 62], ['ta-da', 44], ['', 6]];
+        const timeline = []; for (const [n, k] of plan) for (let j = 0; j < k; j++) timeline.push([n, j]);
+        await page.evaluate((tl) => { window.__tl = tl; }, timeline);
+        await record(page, 'hero-anims', timeline.length, 24, ([i, fps]) => {
+          const g = window.__game, H = g.hero, [n, j] = window.__tl[i], d = g.dem;
+          if (j === 0) {
+            if (n === 'hair push') H.play('hairpush');
+            if (n === 'walk' || n === 'run') { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 6, q = d.trailPoint(k); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint: n === 'run' }); }
+            if (n === '' || n === 'jump' || n === 'crouch' || n === 'dance' || n === 'ta-da') g.setVirtualInput(null);
+            if (n === 'jump') g.press('jump');
+            if (n === 'crouch') H.forceCrouch(true); else H.forceCrouch(false);
+            if (n === 'dance') H.play('dance');
+            if (n === 'ta-da') H.play('tada');
+          }
+          if (n === 'walk' || n === 'run') { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 6, q = d.trailPoint(k); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); }
+          g.advance(1 / fps, 1, false); window.__cap(n); window.__frame(n === 'walk' || n === 'run' ? 1.25 : 0.55, n === 'run' ? 3.6 : 3.1, 1.15, 0.9);
+        });
+      } else if (which === 'dog') {
+        // the hero idles near a rooster on flat ground (the dog sniffs around), then walks past it: the dog barks and the rooster flutters off
+        const st = await page.evaluate(() => {
+          const g = window.__game, gh = (x, z) => { const v = g.dem.groundAt(x, z); return typeof v === 'number' ? v : v.h ?? v.y; };
+          let best = null;
+          for (const c of g.roosters.list) { if (c.state !== 'idle') continue;
+            for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, x = c.x + Math.sin(a) * 8.5, z = c.z + Math.cos(a) * 8.5; let lo = 1e9, hi = -1e9, wet = false;
+              for (let t = 0; t <= 11; t++) { const u = t / 8.5, y = gh(c.x + Math.sin(a) * 8.5 * (1 - u), c.z + Math.cos(a) * 8.5 * (1 - u)); lo = Math.min(lo, y); hi = Math.max(hi, y); if (y < 0.4) wet = true; }
+              if (!wet && (!best || hi - lo < best.span)) best = { c, x, z, span: hi - lo }; } }
+          const { c, x, z } = best; g.teleport(x, z); g.facing = Math.atan2(c.x - x, c.z - z); g.cam.yaw = g.facing;
+          g.dog.place(x - Math.sin(g.facing) * 2.5, z - Math.cos(g.facing) * 2.5); g.advance(1 / 30, 6, false); g.dog.heroIdle = 2.3;
+          window.__rc = { x: c.x, z: c.z }; window.__camF = g.facing - 1.75; return { span: +best.span.toFixed(2) };
+        });
+        await record(page, 'dog-follow', 240, 24, ([i, fps]) => {
+          const g = window.__game, c = window.__rc, walk = i >= 100 && !window.__stopped;
+          if (walk && (g.dog.stats.barks > 0 || Math.hypot(c.x - g.pos.x, c.z - g.pos.z) < 2.5)) window.__stopped = i;
+          if (i >= 100 && !window.__stopped) { g.cam.yaw = Math.atan2(c.x - g.pos.x, c.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0 }); } else g.setVirtualInput(null);
+          g.advance(1 / fps, 1, false);
+          window.__cap(g.dog.state === 'bark' ? 'Woof!' : g.dog.state === 'sniff' ? 'sniff sniff' : i >= 100 && !window.__stopped ? 'walking on' : '');
+          const Pp = g.pos, f = window.__camF, mx = Pp.x * 0.5 + c.x * 0.2 + g.dog.pos.x * 0.3, mz = Pp.z * 0.5 + c.z * 0.2 + g.dog.pos.z * 0.3;
+          g.debugView(mx + Math.sin(f) * 8, Pp.y + 2.4, mz + Math.cos(f) * 8, mx, Pp.y + 0.5, mz);
+        });
+        const dstats = await page.evaluate(() => { const g = window.__game, c = window.__rc; return { stats: g.dog.stats, stop: window.__stopped, rooster: g.roosters.list.map((r) => ({ d: +Math.hypot(r.x - c.x, r.z - c.z).toFixed(1), f: r.flights })).sort((a, b) => a.d - b.d)[0] }; });
+        console.log('dog stats', JSON.stringify(dstats), JSON.stringify(st));
+      }
+      console.log(which, errs.length, 'errors'); await ctx.close();
+    }
+    await browser.close(); return;
+  }
   if (process.argv.includes('--dem')) {
     // v0.5 real valley: top-down vs the topo map, the beach on a phone, the falls from down-valley
     const TOPO = process.env.TOPO || '/workspace/napali-rpg-data/topo-map.png';

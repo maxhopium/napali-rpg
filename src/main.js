@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
-import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
+import { buildHero, HeroAnim } from './hero.js';
+import { Dog, Roosters } from './dog.js';
+import { Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
 import { planTrail, buildMarkers } from './trail.js';
 import { buildRiver, makeWaterQuery } from './river.js';
 import { planSwings, buildSwings, Swings, SWING_XP, ROPE_L, HANG, ropeEnd } from './swing.js';
@@ -64,7 +66,7 @@ if (DEM) {
   // forest clumps: denser near the trail, kept off the trail, the stream, the beach and the activity spots
   const tr = demW.trail, ext = demW.extent;
   trees = buildTrees(ground, quality, grad, null, {
-    maxH: 1300, count: quality === 'high' ? 420 : 150,
+    maxH: 1300, count: quality === 'high' ? 400 : 118,
     samplePoint: (rnd) => { if (rnd() < 0.7) { const k = Math.floor(rnd() * tr.TX.length), a = rnd() * 6.283, r = 8 + rnd() * 170; return [tr.TX[k] + Math.cos(a) * r, tr.TZ[k] + Math.sin(a) * r]; } return [rnd() * ext, rnd() * ext]; },
     avoid: (x, z) => !!demW.stream.nearest(x, z, 11) || !!tr.nearest(x, z, 6) || acts.list.some((a) => Math.abs(a.x - x) < 9 && Math.abs(a.z - z) < 9) || demW.pools.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 18),
   });
@@ -84,7 +86,8 @@ const sky = buildSky(); scene.add(sky);
 const clouds = buildClouds(seed + 2); scene.add(clouds);
 if (DEM) clouds.position.set(demW.extent / 2, 0, demW.extent / 2);
 
-const charMesh = buildCharacter(grad); scene.add(charMesh);
+const charMesh = buildHero(grad, quality); scene.add(charMesh);
+const heroAnim = new HeroAnim(charMesh);
 const player = new Player(charMesh, ground, WB);
 // procedural: spawn partway down-valley; DEM: at the beach end of the Hanakāpīʻai Trail, facing inland
 function valleyX(z) {
@@ -125,6 +128,28 @@ scene.add(dust.points); scene.add(spray.points);
 const squash = new Squash(charMesh.userData.body);
 const kick = new CamKick(camera);
 const MOVE_XP = { dive: 4, slide: 3, slidejump: 2, miss: 2 };
+
+// ---------- the dog sidekick + roosters along the trail ----------
+const dog = new Dog(scene, grad, { ground, waterAt, bounds: WB, obstacles: player.obstacles });
+dog.place(SPAWN.x - 2, SPAWN.z - 2);
+function roosterSpots() {
+  const out = [], n = quality === 'high' ? 7 : 5, dry = (x, z) => waterAt(x, z).depth === 0 && ground(x, z) > 1.5;
+  if (DEM) {
+    const t = demW.trail, L = t.TS[t.TS.length - 1];
+    for (let i = 0; i < n; i++) {
+      const s = 150 + (L - 400) * i / Math.max(1, n - 1); let k = 0; while (k < t.TS.length - 2 && t.TS[k] < s) k++;
+      const tx = t.TX[k + 1] - t.TX[k], tz = t.TZ[k + 1] - t.TZ[k], tl = Math.hypot(tx, tz) || 1;
+      for (const o of [4.5, -4.5, 6.5, -6.5, 3]) { const x = t.TX[k] - tz / tl * o, z = t.TZ[k] + tx / tl * o; if (dry(x, z)) { out.push({ x, z }); break; } }
+    }
+  } else {
+    for (let i = 0; i < n; i++) { const a = i * 2.1, r = 14 + i * 9, x = SPAWN.x + Math.cos(a) * r, z = SPAWN.z - Math.abs(Math.sin(a)) * r - 6; if (dry(x, z)) out.push({ x, z }); }
+  }
+  return out;
+}
+const roosters = new Roosters(scene, grad, roosterSpots(), ground);
+const barkEl = document.getElementById('bark'); let barkT = 0;
+dog.onBark = () => { sfx('bark'); barkT = 0.9; dust.emit(dog.pos.x, dog.pos.y + 0.3, dog.pos.z, 4, { speed: 0.8, up: 1, life: 0.4 }); };
+const fallsView = DEM ? acts.list.find((a) => a.kind === 'falls-view') : null; let fallsViewDone = false;
 
 // ---------- trail markers + lookout ----------
 const trailPlan = DEM ? { markers: acts.list.filter((a) => a.kind === 'cairn').map((a) => ({ x: a.x, z: a.z, kind: 'cairn' })), isReachable: () => true, reachable: null }
@@ -269,7 +294,7 @@ function splashJuice(big, at, level) {
 swings.onRelease = (site, speed) => { combo.add('swing'); sfx('whoosh', Math.min(1, speed / 9)); };
 swings.onLand = (outcome, site, xp) => {
   const p = player.pos, v = swings.last.vel, hs = Math.hypot(v.x, v.z);
-  if (outcome === 'far') { showToast('Rope swing! +' + xp + ' Climbing XP'); combo.add('land'); landJuice(-v.y, hs, p); }
+  if (outcome === 'far') { showToast('Rope swing! +' + xp + ' Climbing XP'); combo.add('land'); landJuice(-v.y, hs, p); heroAnim.land(-v.y); heroAnim.queue('dance'); }
   else if (outcome === 'dive') { combo.add('dive'); const g = award('Swimming', MOVE_XP.dive); showToast('Clean dive! +' + g + ' Swimming XP'); splashJuice(true, p, player.water.level); sfx('splash', 1); }
   else if (outcome === 'water') {
     // a missed swing should be funny, not punishing
@@ -283,6 +308,8 @@ swings.onLand = (outcome, site, xp) => {
 };
 moves.onEvent = (name, d) => {
   const p = player.pos;
+  if (name === 'slideStart' || name === 'diveLaunch') heroAnim.crouch();
+  if (name === 'land') { heroAnim.land(d.impact || 0); if (combo.count >= 2) heroAnim.queue('dance'); }
   if (name === 'slideStart') sfx('whoosh', 0.3);
   else if (name === 'slideLand') {
     scrapeLevel(0);
@@ -302,6 +329,7 @@ const comboEl = document.getElementById('combo'), comboN = comboEl.querySelector
 let comboLostT = 0;
 combo.onChange = (n) => {
   player.xpMult = combo.mult;
+  if (n >= 5 && (n === 5 || n % 5 === 0)) heroAnim.queue('tada'); else if (n === 3) heroAnim.queue('dance');
   if (n >= 2) {
     comboEl.className = 'show'; void comboEl.offsetWidth; comboEl.classList.add('pop');
     comboN.textContent = '×' + n; comboMult.textContent = 'XP ×' + combo.mult.toFixed(1);
@@ -429,6 +457,7 @@ function lineOfSight() {
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
+let dogSwingSite = null; const tmpV = new THREE.Vector3(), UP_BARK = new THREE.Vector3(0, 0.25, 0);
 function step(dt, draw = true) {
   dt = Math.min(dt, 0.1);
   time += dt;
@@ -436,6 +465,8 @@ function step(dt, draw = true) {
   const fwd = { x: Math.sin(cam.yaw), z: Math.cos(cam.yaw) };
   const right = { x: -Math.cos(cam.yaw), z: Math.sin(cam.yaw) };
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
+  const anyInput = Math.hypot(inp.f, inp.s) > 0.1 || actionQueued || jumpQueued || slideQueued;
+  heroAnim.pre();
   if (actionQueued) { actionQueued = false; if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
   if (jumpQueued) { jumpQueued = false; if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
   if (slideQueued) { slideQueued = false; if (!swings.active) moves.slide(); }
@@ -443,6 +474,12 @@ function step(dt, draw = true) {
   if (swings.active) swings.update(dt, mv);
   else if (moves.active) { moves.update(dt, mv); swings.update(dt, mv); }
   else { player.update(dt, mv, !!inp.sprint); swings.update(dt, mv); }
+  heroAnim.post(dt, { state: player.state, speed: player.speed, input: anyInput, move: moves.active ? moves.mode : '', kind: moves.kind, swing: swings.active });
+  if (fallsView && !fallsViewDone && Math.hypot(player.pos.x - fallsView.x, player.pos.z - fallsView.z) < 10) { fallsViewDone = true; heroAnim.queue('tada'); }
+  dog.update(dt, { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters });
+  if (swings.site) dogSwingSite = swings.site; else if (!swings.active) dogSwingSite = null;
+  roosters.update(dt, player.pos);
+  if (barkT > 0) { barkT -= dt; const hp = dog.headWorld(tmpV).add(UP_BARK).project(camera); barkEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; barkEl.classList.toggle('show', barkT > 0 && hp.z < 1); } else if (barkEl.classList.contains('show')) barkEl.classList.remove('show');
   player.xpMult = combo.mult;
   combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
   if (comboLostT > 0) { comboLostT -= dt; if (comboLostT <= 0 && combo.count < 2) comboEl.className = ''; }
@@ -587,7 +624,7 @@ window.__game = {
   // run the real movement code on a synthetic inclined plane (slope in degrees, rising toward +x)
   simulateSlope({ deg, climbLv = 1, seconds = 3, stamina = STAMINA_MAX, dir = 1 }) {
     const tn = Math.tan(deg * Math.PI / 180);
-    const p = new Player(buildCharacter(grad), (x) => 50 + (x - 100) * tn, { x0: -1e4, x1: 1e4, z0: -1e4, z1: 1e4 });
+    const p = new Player(buildHero(grad, 'low'), (x) => 50 + (x - 100) * tn, { x0: -1e4, x1: 1e4, z0: -1e4, z1: 1e4 });
     p.skills.Climbing.lv = climbLv; p.spawn(100, 0); p.stamina = stamina;
     const y0 = p.pos.y, states = new Set(); let minSt = p.stamina;
     for (let i = 0; i < Math.round(seconds * 30); i++) { p.update(1 / 30, { x: dir, z: 0 }, false); states.add(p.state); minSt = Math.min(minSt, p.stamina); }
@@ -629,4 +666,22 @@ window.__game = {
   banyans: swingBuilt.banyans,
   // step the game n times; draw=false skips rendering (fast simulation for tests)
   advance(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) step(dt, draw && i === n - 1); },
+  // v0.6 hero + dog
+  hero: {
+    get anim() { return heroAnim.anim; }, get emote() { return heroAnim.emote; }, get pending() { return heroAnim.pending; }, get played() { return { ...heroAnim.played }; },
+    play(n) { heroAnim.play(n); }, queue(n) { heroAnim.queue(n); }, crouch() { heroAnim.crouch(); }, forceCrouch(on) { heroAnim.crouchT = on ? 1e9 : 0; },
+    get tris() { return charMesh.userData.tris; }, get meshes() { const r = []; charMesh.traverse((o) => { if (o.isMesh) r.push({ name: o.name, type: o.type, geo: o.geometry.type, skinned: !!o.isSkinnedMesh }); }); return r; },
+    get hips() { const b = charMesh.userData.bones[0]; return { y: b.position.y, x: b.position.x }; },
+    get hairMotion() { return heroAnim.hairOffset(); },
+    get handR() { const v = new THREE.Vector3(); charMesh.userData.bones[charMesh.userData.B.handR].getWorldPosition(v); return { x: v.x, y: v.y, z: v.z }; },
+    get headTop() { const v = new THREE.Vector3(); charMesh.userData.bones[charMesh.userData.B.hTop].getWorldPosition(v); return { x: v.x, y: v.y, z: v.z }; },
+    set nextVariation(s) { heroAnim.nextVar = s; heroAnim.idleT = 0; },
+    comboAdd(move = 'test') { combo.add(move); }, comboEnd() { combo.end('test'); },
+  },
+  dog: {
+    get pos() { return { x: dog.pos.x, y: dog.pos.y, z: dog.pos.z }; }, get state() { return dog.state; }, get stats() { return { ...dog.stats }; }, get paddling() { return dog.paddling; },
+    get dist() { return Math.hypot(dog.pos.x - player.pos.x, dog.pos.z - player.pos.z); }, place(x, z) { dog.place(x, z); }, get waitAt() { return dog.waitAt; },
+    get tris() { return dog.mesh.userData.tris; }, get barkShown() { return barkEl.classList.contains('show'); },
+  },
+  roosters: { get list() { return roosters.list.map((c) => ({ x: c.x, z: c.z, state: c.state, flights: c.flights })); }, tris: roosters.tris, count: roosters.list.length },
 };
