@@ -1,4 +1,4 @@
-# Nāpali · Hanakāpīʻai Valley (v0.3 prototype)
+# Nāpali · Hanakāpīʻai Valley (v0.4 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
 Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a 91 m waterfall) and a
@@ -26,7 +26,37 @@ python3 -m http.server 8737
 | Look around | drag with the mouse, wheel to zoom (2.5–40 m) | drag anywhere outside the joystick |
 | Grab / let go of a rope | E (prompt "E to grab" near a launch deck) | Grab / Let go button (right side, above Sprint) |
 | Pump a swing | W/S (forward/back toward the far bank) | joystick forward/back |
+| Jump / Dive | Space (hold Space while letting go of a rope to dive) | Jump button (reads "Dive" near deep water or in the air; hold it while letting go) |
+| Slide | C or Ctrl (again to stop) | Slide button (above Jump) |
+| Mute / unmute | M | speaker button (top right) |
 | fps readout | F | add `?fps=1` |
+
+## Movement and combos (v0.4)
+
+- **Swing momentum.** Letting go of a rope keeps all of its speed. Landing while holding a direction turns that speed into a
+  run burst (no stamina cost while it lasts). With no input you skid it out. Letting go over deep water while holding
+  Jump/Dive makes it a dive instead of a flop.
+- **Grass slides.** C / Slide on grassy slopes of 12–40° (or on gentler 6°+ downhill grass if you're already running at
+  3.5 m/s or more). The slide speeds up with the slope (gravity along the slope, low grass friction, a little drag, max
+  14 m/s). You can steer it with left and right. It ends by itself once the ground flattens, or with a jump. Flat ground
+  refuses a slide.
+- **Dives.** Space / Dive at the edge of deep water (1.1 m or more within a few metres) arcs you in past the shallow lip,
+  throws a big splash and hands off to swimming. Jumping while sliding toward deep water turns into a dive. Space in
+  mid-air tucks into a dive. Shallow water refuses the dive and you stumble instead ("Too shallow to dive!").
+- **Missed swings** are meant to be funny, not a punishment: you get a cartoon flail, a big splash, a cheeky toast
+  ("Ploop!", "10/10 splash", …) and +2 Swimming XP for style.
+- **Combo.** These moves chain into a combo if each comes within 1.5 s of the last: rope release, far-bank landing,
+  slide (6 m or more), slide jump, dive, and trail marker. The window pauses while you're mid-move or still moving at
+  2.9 m/s or more, so you can carry a combo across a run. From ×2 a badge pops up top right (count plus "XP ×1.1" …),
+  and XP earned during the combo is multiplied by 1 + 0.1 per extra move, capped at ×1.5. Stand still and the combo
+  fades out with a soft "combo lost". The badge stays inside the safe area (env(safe-area-inset-*) plus 16 px), and its
+  pop animation only grows inward.
+- **Juice.** You get squash and stretch on landings and jumps, pooled dust and splash particles (one draw call per
+  system, hidden when empty), and an FOV punch with a little shake on hard landings and dives. There are WebAudio
+  sounds made entirely in code (no audio files): a whoosh on swing release and jumps, a thud on landing, a splash,
+  a "ploop" on a miss, a slide scrape that follows your speed, and a combo tick that rises in pitch with the count.
+  Audio only starts after the first key press or tap, so there's no autoplay warning. M or the speaker button mutes
+  it, and the setting is saved.
 
 ## Stamina and skills
 
@@ -171,15 +201,22 @@ sea, and exponential fog handles the distance.
 - `src/river.js`: river water ribbon shader, falls and cascades, mist billboards, splash ripples, and the depth/current query
 - `src/trail.js`: reachable trail-marker planning, cairns, lookout pennant, sparkle burst
 - `src/swing.js`: rope-swing sites, launch decks, rope mesh (knot + tassel), pendulum / projectile / landing logic, swing pose
+- `src/moves.js`: jumps, grass slides, dives, stumbles (own the hiker while active, like the swing)
+- `src/combo.js`: combo window, count and XP multiplier
+- `src/fx.js`: pooled point-particle systems, squash & stretch, camera FOV kick/shake
+- `src/audio.js`: lazy WebAudio synth (noise/oscillator sound effects), mute saved in localStorage
 - `src/banyan.js`: procedural banyan generator (trunk columns, limbs, aerial and prop roots, heart-leaf vines, canopy), emitted as merge-ready parts
 - `src/noise.js`: seeded gradient noise and fbm
 - `vendor/three.module.js`, `vendor/three.core.js`: pinned Three.js 0.171.0 build (npm), plus its LICENSE
 - `test.js`: headless Chrome checks (overflow at 3 viewports, HUD, console errors, walking, joystick, climb/block,
   scale, stamina, markers, save, climbing gate, swim limit, camera collision, river wading, pool swimming,
   current, waterfall and plunge pool, rope swings (layout, banyans, prompt, grab, pendulum energy, release, far-bank
-  landing + XP, early release into the pool, pumping, touch Grab/Let go), fps, renderer.info incl. the swing view)
+  landing + XP, early release into the pool, pumping, touch Grab/Let go), v0.4 moves (swing momentum carry, skid,
+  grass slide speed-up/steer/end, slide jump, deep dive -> swimming, shallow refusal, dive-held release, missed-swing splash,
+  combo chain + idle reset, WebAudio unlock + mute, touch Jump/Dive/Slide at 390, combo badge safe-area margin at 3
+  viewports), fps, renderer.info incl. the swing view and live particles)
 - `shots.js`: QA screenshots, and `node shots.js --clip` records `shots/walk.mp4` (needs ffmpeg). `node shots.js --rope` saves
-  `shots/rope-swing-1280.png`, `shots/rope-swing-390.png` and `shots/banyan-1280.png`; `node shots.js --rope-clip` records `shots/rope-swing.mp4`. `shots/before/` holds the v0 shots for comparison.
+  `shots/rope-swing-1280.png`, `shots/rope-swing-390.png` and `shots/banyan-1280.png`; `node shots.js --rope-clip` records `shots/rope-swing.mp4`. `node shots.js --combo` saves `shots/combo-1280.png` and `shots/combo-390.png`; `node shots.js --combo-clip` records `shots/combo-run.mp4`. `shots/before/` holds the v0 shots for comparison.
 
 ## Tests
 

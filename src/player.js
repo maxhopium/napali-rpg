@@ -102,6 +102,10 @@ export class Player {
     this.stamina = STAMINA_MAX; this.exhausted = false;
     this.shore = 0; this.currentHint = false;
     this.onLevel = null;
+    this.vel = new THREE.Vector3();          // horizontal velocity of the last step (m/s)
+    this.carry = { x: 0, z: 0, v: 0 };       // momentum carried out of a swing, jump or slide
+    this.carryRun = false;
+    this.xpMult = 1;                          // combo multiplier
     this.obstacles = []; // solid circles {x, z, r} the hiker walks around (swing trees, launch decks)
     this.water = { depth: 0, level: 0, kind: 'none' };
     // default water: the sea only. main.js swaps in the river-aware query.
@@ -118,9 +122,15 @@ export class Player {
   }
   get maxClimb() { return maxClimbDeg(this.skills.Climbing.lv); }
   get swimLimit() { return swimLimit(this.skills.Swimming.lv); }
+  // keep horizontal momentum (m/s) after a landing: hold a direction to run it out, let go to skid to a stop
+  setCarry(vx, vz) {
+    const v = Math.hypot(vx, vz);
+    if (v < 0.3) { this.carry.v = 0; return; }
+    this.carry.x = vx / v; this.carry.z = vz / v; this.carry.v = Math.min(9, v);
+  }
   addXP(sk, amount) {
     const s = this.skills[sk];
-    s.xp += amount;
+    s.xp += amount * (this.xpMult || 1);
     let need = xpNeeded(s.lv);
     while (s.xp >= need) { s.xp -= need; s.lv++; need = xpNeeded(s.lv); if (this.onLevel) this.onLevel(sk, s.lv); }
   }
@@ -198,6 +208,20 @@ export class Player {
       }
       if (slopeDeg > slideDeg) { pushX -= gnx * 3; pushZ -= gnz * 3; state = 'Sliding'; }
     }
+    // momentum carried out of a swing / jump / slide: holding a direction turns it into a run burst
+    this.carryRun = false;
+    if (this.carry.v > 0.05) {
+      const cv = this.carry.v;
+      if (swimming || wading) this.carry.v = Math.max(0, cv - 9 * dt);
+      else if (mag > 0.05 && state !== 'Blocked' && state !== 'Climbing') {
+        if (cv > speed) { speed = cv; state = cv > WALK * 1.6 ? 'Running' : state === 'Idle' ? 'Walking' : state; this.carryRun = true; }
+        this.carry.v = Math.max(0, cv - 1.6 * dt);
+      } else {
+        pushX += this.carry.x * cv; pushZ += this.carry.z * cv;
+        if (state === 'Idle') state = 'Skidding';
+        this.carry.v = Math.max(0, cv - 7 * dt);
+      }
+    }
     let nx = p.x + (mx * speed + pushX) * dt, nz = p.z + (mz * speed + pushZ) * dt;
     const b = this.bounds;
     nx = Math.min(b.x1 - 6, Math.max(b.x0 + 6, nx));
@@ -213,6 +237,8 @@ export class Player {
       nx = p.x; nz = p.z; state = 'Blocked';
     }
     const moved = Math.hypot(nx - p.x, nz - p.z);
+    this.vel.set((nx - p.x) / Math.max(dt, 1e-4), 0, (nz - p.z) / Math.max(dt, 1e-4));
+    { const vl = Math.hypot(this.vel.x, this.vel.z); if (vl > 10) this.vel.multiplyScalar(10 / vl); } // collision push-outs are not a sprint
     p.x = nx; p.z = nz;
     const w2 = this.waterAt(p.x, p.z);
     p.y = w2.depth > SWIM_AT ? w2.level - 0.95 : w2.ground !== undefined ? w2.ground : this.ground(p.x, p.z);
@@ -224,7 +250,7 @@ export class Player {
     // stamina
     const swimMoving = state === 'Swimming' && mag > 0.05;
     let ds = 0;
-    if (state === 'Running') ds = -DRAIN.Running;
+    if (state === 'Running' && !this.carryRun) ds = -DRAIN.Running;
     else if (state === 'Climbing') ds = -DRAIN.Climbing * climbDrainFactor(this.skills.Climbing.lv);
     else if (swimMoving) ds = -DRAIN.Swimming * Math.max(0.5, 1 - 0.08 * (this.skills.Swimming.lv - 1));
     else if (REGEN[state]) ds = REGEN[state];

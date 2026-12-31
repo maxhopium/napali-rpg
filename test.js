@@ -1,4 +1,4 @@
-// Automated checks for the Nāpali v0.3 prototype.
+// Automated checks for the Nāpali v0.4 prototype.
 // Usage: python3 -m http.server 8737 (in this folder), then: node test.js
 // Needs playwright-core (PLAYWRIGHT_CORE env or the default path below) and Chrome.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
@@ -352,6 +352,180 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     await ctx.close();
   }
 
+  console.log('v0.4 movement: swing momentum, grass slides, dives, combos, juice (manual stepping, 1280x800)');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1');
+    const G = (fn, arg) => page.evaluate(fn, arg);
+    // shared in-page helpers
+    await G(() => { const g = window.__game;
+      window.__t = {
+        hs: () => Math.hypot(g.vel.x, g.vel.z),
+        swingOut(si, when, input, diveHeld) { const s = g.swings[si];
+          g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 300, false); g.advance(1 / 30, 2, false);
+          g.cam.yaw = Math.atan2(s.u.x, s.u.z); g.action(); g.advance(1 / 30, 12, false);
+          let n = 0; while (n < 400 && !(when === 'bottom' ? Math.abs(g.swing.th) < 0.05 : (g.swing.w > 0 && g.swing.th > 0.5))) { g.advance(1 / 120, 1, false); n++; }
+          g.setVirtualInput(diveHeld ? { f: 0, s: 0, dive: true } : null);
+          g.action(); g.advance(1 / 120, 1, false); const rel = g.swingVel;
+          g.setVirtualInput(input || null);
+          let k = 0; while (g.swing.mode !== 'none' && k < 600) { g.advance(1 / 60, 1, false); k++; }
+          return { rel: Math.hypot(rel.x, rel.z), last: g.swing.last }; },
+        edge(si, back) { const s = g.swings[si], P = s.pool;
+          for (let d = 2; d < 40; d += 0.5) { const x = P.x - s.u.x * d, z = P.z - s.u.z * d; if (g.water(x, z).depth < 0.02) return { x: x - s.u.x * back, z: z - s.u.z * back, yaw: Math.atan2(s.u.x, s.u.z) }; } },
+        slopeStart() { const z = -470; return { x: g.valleyX(z) + 95, z }; },
+      }; });
+    const mo = await G(() => { const g = window.__game, T = window.__t, out = {};
+      for (const hold of [true, false]) {
+        const r = T.swingOut(0, 'late', hold ? { f: 1, s: 0 } : null);
+        g.advance(1 / 30, 3, false); const sp3 = T.hs(), st = g.state; let minSp = 99;
+        for (let i = 0; i < 24; i++) { g.advance(1 / 30, 1, false); minSp = Math.min(minSp, T.hs()); }
+        g.setVirtualInput(null);
+        out[hold ? 'hold' : 'free'] = { outcome: r.last && r.last.outcome, rel: r.rel, sp3, st, minSp, sp27: T.hs(), state: g.state };
+      } return out; });
+    ok(mo.hold.outcome === 'far' && mo.hold.sp3 > 5 && mo.hold.minSp > 4 && mo.hold.st === 'Running',
+      'swing momentum: released at ' + mo.hold.rel.toFixed(1) + ' m/s, holding forward on landing carries straight into a run (' + mo.hold.sp3.toFixed(1) + ' m/s 0.1 s after touchdown, never below ' + mo.hold.minSp.toFixed(1) + ' m/s over the next 0.8 s, state ' + mo.hold.st + '), no stop');
+    ok(mo.free.outcome === 'far' && mo.free.sp3 > 3 && mo.free.sp27 < mo.free.sp3 && mo.free.st === 'Skidding',
+      'no input on landing: the hiker skids out the momentum (' + mo.free.sp3.toFixed(1) + ' -> ' + mo.free.sp27.toFixed(1) + ' m/s, state ' + mo.free.st + ') instead of stopping dead');
+    const sl = await G(() => { const g = window.__game, T = window.__t, p0 = T.slopeStart();
+      g.teleport(p0.x, p0.z); g.advance(1 / 30, 2, false);
+      const deg = g.slopeDeg(p0.x, p0.z), can = g.move.canSlide;
+      g.press('slide'); g.advance(1 / 30, 1, false); const st = g.state, v0 = g.move.slideSpeed;
+      g.advance(1 / 30, 30, false); const v1 = g.move.slideSpeed, dust = g.fx.dust, st1 = g.state;
+      let k = 0; while (g.move.mode === 'slide' && k < 900) { g.advance(1 / 30, 1, false); k++; }
+      const end = g.move.last, endSlope = g.slopeDeg(g.pos.x, g.pos.z);
+      // flat ground refuses a slide
+      g.press('slide'); g.advance(1 / 30, 1, false);
+      return { deg, can, st, st1, v0, v1, dust, end, endSlope, t: k / 30, flatRefuse: g.move.mode === 'none' && g.move.last.name === 'noSlide', toast: document.getElementById('toast').textContent }; });
+    ok(sl.can && sl.st === 'Slide' && sl.v1 > sl.v0 + 3 && sl.dust > 0,
+      'grass slide: C on a ' + sl.deg.toFixed(0) + '° grass slope starts a slide (state ' + sl.st + '), speed builds with the slope ' + sl.v0.toFixed(1) + ' -> ' + sl.v1.toFixed(1) + ' m/s in 1 s, ' + sl.dust + ' dust particles live');
+    ok(sl.end && sl.end.name === 'slideLand' && sl.end.how === 'land' && sl.end.dist > 20 && sl.endSlope < 12 && sl.flatRefuse,
+      'slide ends by itself on flatter ground (' + (sl.end && sl.end.dist.toFixed(0)) + ' m slide in ' + sl.t.toFixed(1) + ' s, stopped on ' + sl.endSlope.toFixed(0) + '°); pressing slide on flat ground is refused ("' + sl.toast + '")');
+    const st2 = await G(() => { const g = window.__game, T = window.__t, p0 = T.slopeStart();
+      g.teleport(p0.x, p0.z); g.advance(1 / 30, 2, false); g.press('slide'); g.advance(1 / 30, 1, false);
+      g.cam.yaw = Math.atan2(g.move.vel.x, g.move.vel.z);
+      const h0 = Math.atan2(g.move.vel.x, g.move.vel.z); g.setVirtualInput({ f: 0, s: 1 }); g.advance(1 / 30, 15, false); g.setVirtualInput(null);
+      const h1 = Math.atan2(g.move.vel.x, g.move.vel.z), sp = g.move.slideSpeed;
+      g.press('jump'); g.advance(1 / 60, 1, false); const air = g.move.mode + '/' + g.move.kind, ev = g.move.last.name;
+      let k = 0; while (g.move.mode === 'air' && k < 300) { g.advance(1 / 60, 1, false); k++; }
+      return { turn: Math.abs(((h1 - h0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * 57.3, sp, air, ev, landed: g.move.last.name, after: g.move.mode, combo: g.combo.moves }; });
+    ok(st2.turn > 8 && st2.air === 'air/slidejump' && st2.ev === 'slideJump' && st2.landed === 'land',
+      'slide steers (' + st2.turn.toFixed(0) + '° turn in 0.5 s of side input) and ends with a jump: Space launches a slide jump at ' + st2.sp.toFixed(1) + ' m/s and lands back on its feet');
+    const dv = await G(() => { const g = window.__game, T = window.__t, e = T.edge(0, 1.2);
+      g.teleport(e.x, e.z); g.facing = e.yaw; g.advance(1 / 30, 1, false); g.facing = e.yaw;
+      const avail = g.move.diveAvailable, label = document.getElementById('jump').textContent, xp0 = g.skills.Swimming.xp;
+      g.press('jump'); g.advance(1 / 60, 1, false); const m1 = g.move.mode + '/' + g.move.kind;
+      let k = 0, peak = -1e9; const y0 = g.pos.y; while (g.move.mode !== 'none' && k < 300) { g.advance(1 / 60, 1, false); peak = Math.max(peak, g.pos.y); k++; }
+      return { avail, label, m1, arc: peak - y0, last: g.move.last, state: g.state, depth: g.hikerWater.depth, spray: g.fx.spray, kick: g.fx.fovKick, xp: g.skills.Swimming.xp - xp0, t: k / 60 }; });
+    ok(dv.avail && dv.m1 === 'air/dive' && dv.arc > 0.3 && dv.last.name === 'dive' && dv.state === 'Swimming' && dv.depth > 0.9 && dv.spray > 20 && dv.kick > 0,
+      'deep-pool dive: Space at the edge of a ' + dv.depth.toFixed(1) + ' m pool arcs in (' + dv.arc.toFixed(1) + ' m above the bank, ' + dv.t.toFixed(2) + ' s), big splash (' + dv.spray + ' spray particles, ' + dv.kick.toFixed(1) + '° FOV punch) and hands off to swimming (state ' + dv.state + '), +' + dv.xp + ' Swimming XP');
+    const sh = await G(() => { const g = window.__game; let f = null;
+      for (let z = 50; z > -800 && !f; z -= 7) { const cx = g.valleyX(z);
+        for (let off = -30; off < 30; off += 0.5) { if (g.water(cx + off, z).depth < 0.01 && g.water(cx + off + 3, z).depth > 0.1 && g.water(cx + off + 4.5, z).depth < 1.0 && g.water(cx + off + 6, z).depth < 1.0) { f = { x: cx + off - 1, z }; break; } } }
+      g.teleport(f.x, f.z); g.facing = Math.PI / 2; g.advance(1 / 30, 1, false); g.facing = Math.PI / 2;
+      const avail = g.move.diveAvailable; let maxD = 0; for (let d = 1; d < 6; d += 0.5) maxD = Math.max(maxD, g.water(f.x + d, f.z).depth);
+      g.press('jump'); g.advance(1 / 60, 1, false); const mode = g.move.mode, state = g.state, toast = document.getElementById('toast').textContent;
+      g.advance(1 / 30, 30, false); return { avail, maxD, mode, state, toast, after: g.move.mode, swim: g.state === 'Swimming' }; });
+    ok(!sh.avail && sh.mode === 'stumble' && sh.state === 'Stumble' && sh.after === 'none' && !sh.swim,
+      'shallow water refuses the dive: next to a ' + sh.maxD.toFixed(1) + ' m riffle, Space gives a stumble ("' + sh.toast + '"), not a dive, then normal control returns');
+    const sd = await G(() => { const g = window.__game, T = window.__t;
+      const r = T.swingOut(0, 'bottom', null, true); return { outcome: r.last && r.last.outcome, state: g.state, combo: g.combo.moves }; });
+    ok(sd.outcome === 'dive' && sd.state === 'Swimming', 'swing release over the pool while holding dive: outcome "' + sd.outcome + '" (a dive, not a flop), state ' + sd.state);
+    const ms = await G(() => { const g = window.__game, T = window.__t, xp0 = g.skills.Swimming.xp + 40 * (g.skills.Swimming.lv - 1) * g.skills.Swimming.lv / 2;
+      const r = T.swingOut(0, 'bottom', null, false);
+      const toast = document.getElementById('toast').textContent, xp1 = g.skills.Swimming.xp + 40 * (g.skills.Swimming.lv - 1) * g.skills.Swimming.lv / 2;
+      return { outcome: r.last && r.last.outcome, toast, xp: Math.round((xp1 - xp0) * 10) / 10, spray: g.fx.spray, combo: g.combo }; });
+    ok(ms.outcome === 'water' && /Ploop|splash|Sort of|Graceful|Belly/i.test(ms.toast) && ms.xp >= 2 && ms.xp <= 3 && ms.spray > 30 && ms.combo.count === 0,
+      'missed swing is a comic splash: toast "' + ms.toast + '", +' + ms.xp + ' consolation Swimming XP, ' + ms.spray + ' spray particles, combo softly reset');
+    const cb = await G(async () => { const g = window.__game, T = window.__t, p0 = T.slopeStart();
+      // chain: slide -> slide jump -> slide again -> slide landing
+      g.teleport(p0.x, p0.z); g.advance(1 / 30, 2, false); g.press('slide'); g.advance(1 / 30, 15, false);
+      g.press('jump'); g.advance(1 / 60, 1, false); let k = 0; while (g.move.mode === 'air' && k < 300) { g.advance(1 / 60, 1, false); k++; }
+      const afterJump = g.combo.count; g.press('slide'); g.advance(1 / 30, 1, false); const resl = g.move.mode;
+      k = 0; while (g.move.mode === 'slide' && k < 900) { g.advance(1 / 30, 1, false); k++; }
+      const chained = g.combo, shown = document.getElementById('combo').className;
+      g.advance(1 / 30, 3, false); const mult = g.combo.mult;
+      // idle: the combo drains and resets
+      g.advance(1 / 30, 75, false);
+      const reset = g.combo, lostTxt = document.getElementById('combo').textContent.replace(/\s+/g, ' ').trim();
+      // unit check of the window with the module itself
+      const { Combo } = await import('./src/combo.js');
+      const c = new Combo(); c.add('a'); c.update(1.0, { inMove: false, speed: 0.5 * 0 + 3 }); c.add('b'); const inWin = c.count;
+      c.update(1.6, { inMove: false, speed: 1.5 }); const outWin = c.count; c.add('c');
+      const c2 = new Combo(); c2.add('a'); c2.update(5, { inMove: true, speed: 0 }); c2.add('b'); const paused = c2.count;
+      return { afterJump, resl, chained, shown, mult, reset, lostTxt, inWin, outWin, paused, restart: c.count }; });
+    ok(cb.afterJump >= 1 && cb.resl === 'slide' && cb.chained.count >= 2 && cb.chained.moves.includes('slidejump') && cb.chained.moves.includes('slide') && /show/.test(cb.shown) && cb.mult > 1,
+      'combo: slide jump + slide landing chained in the window -> ×' + cb.chained.count + ' (' + cb.chained.moves.join(' > ') + '), HUD pill shown, XP ×' + cb.mult.toFixed(1));
+    ok(cb.reset.count === 0 && cb.reset.lost >= 1 && /combo lost/.test(cb.lostTxt) && cb.inWin === 2 && cb.outWin === 0 && cb.restart === 1 && cb.paused === 2,
+      'combo resets after standing idle ("' + cb.lostTxt + '"); module check: a move 1.0 s later chains (×' + cb.inWin + '), a 1.6 s gap drops it (' + cb.outWin + '), and the window pauses mid-move (×' + cb.paused + ')');
+    const xm = await G(() => { const g = window.__game; return { m: g.combo.mult, cap: (() => { return null; })() }; });
+    // audio: unlocked by the first key press, mute with M
+    await page.keyboard.press('ArrowLeft');
+    const au0 = await G(() => window.__game.audio);
+    await page.keyboard.press('m'); const au1 = await G(() => ({ ...window.__game.audio, btn: document.getElementById('mute').getAttribute('aria-pressed') }));
+    await page.click('#mute'); const au2 = await G(() => ({ ...window.__game.audio, btn: document.getElementById('mute').getAttribute('aria-pressed') }));
+    const played = Object.entries(au0.played).filter(([, n]) => n > 0).map(([k, n]) => k + ' ' + n).join(', ');
+    ok(au0.ready && !au0.muted && au1.muted && au1.btn === 'true' && !au2.muted && au2.btn === 'false',
+      'WebAudio: context starts on the first key press (no autoplay), M mutes (button aria-pressed=' + au1.btn + '), the HUD button unmutes; sounds synthesized so far: ' + (played || 'none'));
+    ok(log.length === 0, '0 console errors / failed requests in the v0.4 movement checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    console.log('v0.4 touch buttons (390x844)');
+    const { ctx, page, log } = await open(browser, 390, 844, '?manual=1&reset=1', true);
+    const lay = await page.evaluate(() => { const R = (id) => document.getElementById(id).getBoundingClientRect();
+      const ids = ['joy', 'sprint', 'grab', 'jump', 'slide', 'mute', 'combo'];
+      document.getElementById('grab').style.display = 'block'; // force the contextual Grab button on to check it too
+      document.getElementById('combo').className = 'show';
+      const r = Object.fromEntries(ids.map((i) => [i, R(i)]));
+      const hit = (p, q) => !(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top);
+      const pairs = []; for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) if (hit(r[ids[a]], r[ids[b]])) pairs.push(ids[a] + '/' + ids[b]);
+      if (hit(r.mute, r.combo)) pairs.push('mute/combo');
+      const inside = ids.every((i) => r[i].left >= 0 && r[i].right <= innerWidth && r[i].top >= 0 && r[i].bottom <= innerHeight);
+      const vis = ['jump', 'slide', 'mute'].every((i) => r[i].width > 0);
+      document.getElementById('grab').style.display = ''; document.getElementById('combo').className = '';
+      return { pairs, inside, vis, sizes: ['jump', 'slide'].map((i) => Math.round(r[i].width)), sw: document.documentElement.scrollWidth, iw: innerWidth }; });
+    ok(lay.vis && lay.pairs.length === 0 && lay.inside && lay.sizes.every((s) => s >= 64) && lay.sw <= lay.iw,
+      'touch: Jump/Dive and Slide buttons (' + lay.sizes.join('/') + ' px) shown, no overlap among joystick, Sprint, Grab, Jump, Slide (and mute vs combo pill)' + (lay.pairs.length ? ' OVERLAP: ' + lay.pairs.join(',') : '') + ', all inside the viewport, no overflow (' + lay.sw + ' <= ' + lay.iw + ')');
+    const tap = async (id) => { const b = await page.locator('#' + id).boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+    await page.evaluate(() => { const g = window.__game, z = -470; g.teleport(g.valleyX(z) + 95, z); g.advance(1 / 30, 2, false); });
+    await tap('slide'); await page.evaluate(() => window.__game.advance(1 / 30, 10, false));
+    const t1 = await page.evaluate(() => ({ mode: window.__game.move.mode, sp: window.__game.move.slideSpeed }));
+    await tap('jump'); await page.evaluate(() => window.__game.advance(1 / 60, 1, false));
+    const t2 = await page.evaluate(() => window.__game.move.kind);
+    await page.evaluate(() => { const g = window.__game, s = g.swings[0], P = s.pool; let e;
+      for (let d = 2; d < 40; d += 0.5) { const x = P.x - s.u.x * d, z = P.z - s.u.z * d; if (g.water(x, z).depth < 0.02) { e = { x: x - s.u.x * 0.3, z: z - s.u.z * 0.3 }; break; } }
+      g.teleport(e.x, e.z); g.facing = Math.atan2(s.u.x, s.u.z); g.advance(1 / 30, 1, false); g.facing = Math.atan2(s.u.x, s.u.z); g.advance(1 / 30, 1, false); });
+    const lbl = await page.evaluate(() => document.getElementById('jump').textContent);
+    await tap('jump'); await page.evaluate(() => { const g = window.__game; let k = 0; g.advance(1 / 60, 1, false); while (g.move.mode !== 'none' && k < 300) { g.advance(1 / 60, 1, false); k++; } });
+    const t3 = await page.evaluate(() => ({ state: window.__game.state, last: window.__game.move.last.name }));
+    await tap('mute'); const mu = await page.evaluate(() => window.__game.audio);
+    ok(t1.mode === 'slide' && t2 === 'slidejump' && lbl === 'Dive' && t3.last === 'dive' && t3.state === 'Swimming' && mu.muted && mu.ready,
+      'touch: tap Slide on the slope -> sliding at ' + t1.sp.toFixed(1) + ' m/s, tap Jump -> ' + t2 + '; at the pool the button reads "' + lbl + '" and a tap dives in (' + t3.state + '); tap the speaker -> muted (audio unlocked by the tap)');
+    ok(log.length === 0, '0 console errors / failed requests in the touch checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  for (const [w, h, mobile] of [[390, 844, true], [768, 1024, false], [1280, 800, false]]) {
+    const { ctx, page, log } = await open(browser, w, h, '?manual=1&reset=1', mobile);
+    const o = await page.evaluate(() => { const g = window.__game, s = g.swings[0];
+      // worst case for layout: combo pill + toast + prompt all up
+      g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 3);
+      document.getElementById('combo').className = 'show'; document.getElementById('combo').querySelector('.n').textContent = '×12';
+      return { sw: document.documentElement.scrollWidth, iw: innerWidth, sh: document.documentElement.scrollHeight, ih: innerHeight }; });
+    // combo badge + multiplier label stay inside a safe area (>= 8 px margin), including mid count-up pop
+    const sa = await page.evaluate(async () => { const el = document.getElementById('combo'), n = el.querySelector('.n');
+      const anims = () => document.getAnimations ? document.getAnimations() : [];
+      const meas = () => ['#combo', '#combo .n', '#combo .mult'].map((s) => { const r = document.querySelector(s).getBoundingClientRect();
+        return Math.min(r.left, r.top, innerWidth - r.right, innerHeight - r.bottom); });
+      el.className = 'show'; void el.offsetWidth; el.classList.add('pop'); n.textContent = '×12'; el.querySelector('.mult').textContent = 'XP ×1.5';
+      // freeze the pop at its biggest frame and the container transition at its end
+      for (const a of anims()) { a.pause(); a.currentTime = a.effect && a.effect.getTiming().duration === 320 ? 0 : 1e6; }
+      const pop = Math.min(...meas());
+      for (const a of anims()) a.finish();
+      const rest = Math.min(...meas()); return { pop, rest }; });
+    ok(sa.pop >= 8 && sa.rest >= 8, w + 'px: combo badge and "XP ×" label stay inside the viewport with >= 8 px margin (closest edge ' + sa.rest.toFixed(1) + ' px at rest, ' + sa.pop.toFixed(1) + ' px at the peak of the pop)');
+    ok(o.sw <= o.iw && o.sh <= o.ih, w + 'px: no overflow with the combo HUD showing (' + o.sw + 'x' + o.sh + ' within ' + o.iw + 'x' + o.ih + '), ' + log.length + ' console errors');
+    await ctx.close();
+  }
+
   console.log('Performance (headless Chrome, SwiftShader software WebGL)');
   for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low'], [1280, 800, false, '']]) {
     const { ctx, page } = await open(browser, w, h, q, mobile);
@@ -370,6 +544,12 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       await page.evaluate(() => { window.__game.swingsVisible = false; }); await page.waitForTimeout(400);
       const in3 = await info(page); await page.evaluate(() => { window.__game.swingsVisible = true; });
       console.log('  ' + w + 'x' + h + ' at the rope swing: ' + f2.fps.toFixed(1) + ' fps avg over 3 s, ' + in2.calls + ' draw calls, ' + in2.triangles + ' triangles (same view with the swing hidden: ' + in3.calls + ' calls, ' + in3.triangles + ' tris; swing trees + decks + ropes ' + st + ' tris incl. outline)');
+      // juice budget: a big splash + landing dust live at once (each particle system is one draw call)
+      await page.evaluate(() => { const g = window.__game; g.fxBurst(); });
+      await page.waitForTimeout(150);
+      const in4 = await info(page), fl = await page.evaluate(() => window.__game.fx);
+      console.log('  ' + w + 'x' + h + ' at the rope swing with splash + dust particles live (' + fl.spray + ' + ' + fl.dust + '): ' + in4.calls + ' draw calls, ' + in4.triangles + ' triangles');
+      if (inf.quality === 'low') ok(in4.calls - in2.calls <= 2 && in4.triangles <= 97000, 'particles: splash + dust add ' + (in4.calls - in2.calls) + ' draw calls (one per pooled system), ' + in4.triangles + ' tris');
       if (inf.quality === 'low') ok(in2.calls - in3.calls <= 2 && in2.triangles <= 97000, 'phone budget at the rope swing: +' + (in2.calls - in3.calls) + ' draw calls (one merged swing mesh + its ink outline), ' + in2.triangles + ' tris <= 97k');
     }
     if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 97000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 97k (v0.2: 26 calls, 94.7k)');

@@ -4,6 +4,10 @@ import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGH
 import { planTrail, buildMarkers } from './trail.js';
 import { buildRiver, makeWaterQuery } from './river.js';
 import { planSwings, buildSwings, Swings, SWING_XP, ROPE_L, HANG, ropeEnd } from './swing.js';
+import { Moves, SLIDE_MIN, SLIDE_MAX, DIVE_MIN } from './moves.js';
+import { Combo, COMBO_WINDOW } from './combo.js';
+import { Particles, Squash, CamKick } from './fx.js';
+import { unlockAudio, sfx, scrapeLevel, toggleMute, sfxState } from './audio.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -59,7 +63,17 @@ player.spawn(SPAWN.x, SPAWN.z);
 const swingSites = planSwings(riverPlan, ground, waterAt);
 const swingBuilt = buildSwings(swingSites, grad, { ground, waterAt, river: riverPlan, quality }); scene.add(swingBuilt.group);
 const swings = new Swings(swingSites, swingBuilt, player, waterAt, riverPlan);
-let actionQueued = false;
+let actionQueued = false, jumpQueued = false, slideQueued = false, jumpTouch = false;
+
+// ---------- movement moves, combo and juice ----------
+const moves = new Moves(player, waterAt, BOUNDS);
+const combo = new Combo();
+const dust = new Particles({ count: 96, color: '#e4cf9f', rim: '#9c8257', gravity: 2.5, drag: 2.2, size: 0.45 });
+const spray = new Particles({ count: 128, color: '#ffffff', rim: '#9fe3ea', gravity: 9.8, drag: 0.8, size: 0.26 });
+scene.add(dust.points); scene.add(spray.points);
+const squash = new Squash(charMesh.userData.body);
+const kick = new CamKick(camera);
+const MOVE_XP = { dive: 4, slide: 3, slidejump: 2, miss: 2 };
 
 // ---------- trail markers + lookout ----------
 const trailPlan = planTrail(ground, SPAWN, undefined, waterAt);
@@ -88,14 +102,19 @@ loadSave();
 // ---------- input ----------
 const keys = new Set();
 addEventListener('keydown', (e) => {
+  unlockAudio(); // first key press is a user gesture: safe to start WebAudio
   const k = e.key.toLowerCase();
   if (k === 'f') { toggleFps(); return; }
+  if (k === 'm') { setMuteUI(toggleMute()); return; }
+  if (k === ' ' && !e.repeat) jumpQueued = true;
+  if ((k === 'c' || k === 'control') && !e.repeat) { slideQueued = true; e.preventDefault(); }
   if (k === 'e') { if (!e.repeat) actionQueued = true; return; }
   keys.add(k);
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
+addEventListener('pointerdown', () => unlockAudio(), true);
 
 const joyEl = document.getElementById('joy'), knob = document.getElementById('knob');
 const joy = { x: 0, y: 0, id: null };
@@ -141,7 +160,7 @@ function readInput() {
   if (keys.has('d') || keys.has('arrowright')) s += 1;
   if (keys.has('a') || keys.has('arrowleft')) s -= 1;
   if (joy.id !== null) { f += joy.y; s += joy.x; }
-  return { f, s, sprint: keys.has('shift') || sprintTouch };
+  return { f, s, sprint: keys.has('shift') || sprintTouch, dive: keys.has(' ') || jumpTouch };
 }
 
 // touch sprint button (hold)
@@ -154,6 +173,15 @@ sprintBtn.addEventListener('pointerup', sprintEnd); sprintBtn.addEventListener('
 // touch grab / let-go button
 const grabBtn = document.getElementById('grab'), promptEl = document.getElementById('prompt');
 grabBtn.addEventListener('pointerdown', (e) => { actionQueued = true; e.preventDefault(); e.stopPropagation(); });
+// touch Jump/Dive (hold = dive held for a swing release) and Slide buttons, plus the mute toggle
+const jumpBtn = document.getElementById('jump'), slideBtn = document.getElementById('slide'), muteBtn = document.getElementById('mute');
+jumpBtn.addEventListener('pointerdown', (e) => { jumpQueued = true; jumpTouch = true; jumpBtn.setPointerCapture(e.pointerId); jumpBtn.classList.add('on'); e.preventDefault(); e.stopPropagation(); });
+const jumpEnd = () => { jumpTouch = false; jumpBtn.classList.remove('on'); };
+jumpBtn.addEventListener('pointerup', jumpEnd); jumpBtn.addEventListener('pointercancel', jumpEnd);
+slideBtn.addEventListener('pointerdown', (e) => { slideQueued = true; e.preventDefault(); e.stopPropagation(); });
+muteBtn.addEventListener('pointerdown', (e) => { unlockAudio(); setMuteUI(toggleMute()); e.preventDefault(); e.stopPropagation(); });
+function setMuteUI(m) { muteBtn.classList.toggle('off', m); muteBtn.setAttribute('aria-pressed', m ? 'true' : 'false'); muteBtn.title = m ? 'Sound off (M)' : 'Sound on (M)'; }
+setMuteUI(sfxState.muted);
 
 // ---------- HUD ----------
 const fpsEl = document.getElementById('fps');
@@ -170,13 +198,68 @@ player.onLevel = (sk, lv) => {
   showToast(sk + ' Lv ' + lv + '!' + (sk === 'Climbing' ? ' · grip ' + maxClimbDeg(lv).toFixed(0) + '°' : sk === 'Swimming' ? ' · range ' + player.swimLimit + ' m' : ''));
   saveDirty = true;
 };
+const MISS_TOASTS = ['Ploop!', '10/10 splash', 'Nailed it. Sort of.', 'Splash zone!', 'Graceful. Ish.', 'Belly-flop bonus'];
+function award(sk, base) { const before = player.xpMult; player.addXP(sk, base); saveDirty = true; return Math.round(base * before * 10) / 10; }
+function landJuice(impact, speed, at) {
+  const a = Math.min(1, impact / 9);
+  squash.hit(0.25 + 0.5 * a);
+  dust.emit(at.x, at.y + 0.05, at.z, Math.round(6 + 14 * a), { speed: 1.2 + speed * 0.25, up: 1.2 + a, life: 0.6, r: 0.4 });
+  if (impact > 6) kick.kick(3 + 3 * a, 0.12 * a);
+  sfx('thud', a);
+}
+function splashJuice(big, at, level) {
+  spray.emit(at.x, level + 0.05, at.z, big ? 60 : 26, { speed: big ? 3.2 : 2.0, up: big ? 7.5 : 4.5, life: big ? 1.1 : 0.8, r: 0.6, size: big ? 1.3 : 1 });
+  kick.kick(big ? 5 : 2, big ? 0.08 : 0.03);
+}
+swings.onRelease = (site, speed) => { combo.add('swing'); sfx('whoosh', Math.min(1, speed / 9)); };
 swings.onLand = (outcome, site, xp) => {
-  if (outcome === 'far') showToast('Rope swing! +' + xp + ' Climbing XP');
-  else if (outcome === 'water') showToast('Splash!');
-  else if (outcome === 'short') showToast('Just short of the bank');
+  const p = player.pos, v = swings.last.vel, hs = Math.hypot(v.x, v.z);
+  if (outcome === 'far') { showToast('Rope swing! +' + xp + ' Climbing XP'); combo.add('land'); landJuice(-v.y, hs, p); }
+  else if (outcome === 'dive') { combo.add('dive'); const g = award('Swimming', MOVE_XP.dive); showToast('Clean dive! +' + g + ' Swimming XP'); splashJuice(true, p, player.water.level); sfx('splash', 1); }
+  else if (outcome === 'water') {
+    // a missed swing should be funny, not punishing
+    const g = award('Swimming', MOVE_XP.miss);
+    showToast(MISS_TOASTS[Math.floor(Math.random() * MISS_TOASTS.length)] + ' +' + g + ' Swimming XP');
+    splashJuice(true, p, player.water.level); spray.emit(p.x, player.water.level, p.z, 30, { speed: 1.5, up: 9, life: 1.3, size: 1.5 });
+    squash.hit(0.6); sfx('ploop'); combo.end('splash');
+  }
+  else { if (outcome === 'short') showToast('Just short of the bank'); landJuice(-v.y, hs, p); }
   saveDirty = true;
 };
+moves.onEvent = (name, d) => {
+  const p = player.pos;
+  if (name === 'slideStart') sfx('whoosh', 0.3);
+  else if (name === 'slideLand') {
+    scrapeLevel(0);
+    if (d.how === 'water') { splashJuice(d.speed > 5, p, player.water.level); sfx('splash', Math.min(1, d.speed / 9)); }
+    if ((d.how === 'land' || d.how === 'water') && d.dist > 6) { combo.add('slide'); const g = award('Hiking', MOVE_XP.slide); showToast('Slide ' + d.dist.toFixed(0) + ' m! +' + g + ' Hiking XP'); }
+    dust.emit(p.x, p.y + 0.05, p.z, 10, { speed: 1.5, up: 1.2, life: 0.6 });
+  } else if (name === 'slideJump') { combo.add('slidejump'); award('Hiking', MOVE_XP.slidejump); sfx('jump'); squash.hit(-0.35); }
+  else if (name === 'jump' || name === 'diveLaunch') { sfx('jump'); squash.hit(-0.3); if (name === 'diveLaunch') sfx('whoosh', 0.5); }
+  else if (name === 'dive') { combo.add('dive'); const g = award('Swimming', MOVE_XP.dive); showToast('Clean dive! +' + g + ' Swimming XP'); splashJuice(true, p, player.water.level); sfx('splash', 1); }
+  else if (name === 'splash') { splashJuice(!!d.big, p, player.water.level); sfx('splash', d.big ? 0.8 : 0.3); }
+  else if (name === 'land') landJuice(d.impact, d.speed, p);
+  else if (name === 'stumble') { showToast(d.msg || 'Whoa!'); sfx('stumble'); dust.emit(p.x, p.y + 0.05, p.z, 6, { speed: 1, up: 0.8 }); }
+  else if (name === 'noSlide') { showToast('Slide on a grassy slope (' + SLIDE_MIN + '–' + SLIDE_MAX + '°)'); }
+};
+// combo HUD: punchy count-up, modest multiplier, soft "combo lost"
+const comboEl = document.getElementById('combo'), comboN = comboEl.querySelector('.n'), comboMult = comboEl.querySelector('.mult');
+let comboLostT = 0;
+combo.onChange = (n) => {
+  player.xpMult = combo.mult;
+  if (n >= 2) {
+    comboEl.className = 'show'; void comboEl.offsetWidth; comboEl.classList.add('pop');
+    comboN.textContent = '×' + n; comboMult.textContent = 'XP ×' + combo.mult.toFixed(1);
+    sfx('tick', n);
+  } else if (n === 0 && comboLostT <= 0) comboEl.className = '';
+};
+combo.onLost = (n) => { player.xpMult = 1; comboEl.className = 'show lost'; comboN.textContent = '×' + n; comboMult.textContent = 'combo lost'; comboLostT = 1.4; sfx('lost'); };
 let lastPrompt = '';
+let lastJumpLbl = '';
+function updateJumpLabel() {
+  const lbl = swings.mode === 'air' || moves.mode === 'air' || (!swings.active && moves.diveAvailable()) ? 'Dive' : 'Jump';
+  if (lbl !== lastJumpLbl) { lastJumpLbl = lbl; jumpBtn.textContent = lbl; }
+}
 function updatePrompt() {
   const on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
   if (on === lastPrompt) return;
@@ -218,6 +301,7 @@ function updateMarkers(dt) {
     if (mk.kind === 'lookout' && d < 12) nearLook = true;
     if (!mk.done && d < 2.4) {
       mk.done = true; trail.markDone(mk); trail.burst(mk.x, mk.top + 0.2, mk.z);
+      combo.add('marker');
       player.addXP('Hiking', MARKER_XP[mk.kind]);
       if (!toastT || toastT <= 0.5) showToast((mk.kind === 'lookout' ? 'Lookout' : 'Trail marker') + ' +' + MARKER_XP[mk.kind] + ' Hiking XP');
       saveDirty = true;
@@ -261,7 +345,7 @@ function placeCamera(dt, snap) {
   desired.set(lookAt.x + dx * boom, lookAt.y + dy * boom, lookAt.z + dz * boom);
   const gy = groundAround(desired.x, desired.z, 0.5) + CAM_CLEAR;
   if (desired.y < gy) desired.y = gy;
-  camera.position.copy(desired);
+  camera.position.copy(desired).add(kick.update(dt));
   camera.lookAt(lookAt.x, lookAt.y + 0.25, lookAt.z);
 }
 // does the segment from the camera to the hiker's head stay above the terrain? (used by tests)
@@ -284,9 +368,26 @@ function step(dt, draw = true) {
   const fwd = { x: Math.sin(cam.yaw), z: Math.cos(cam.yaw) };
   const right = { x: -Math.cos(cam.yaw), z: Math.sin(cam.yaw) };
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
-  if (actionQueued) { actionQueued = false; swings.action(); }
+  if (actionQueued) { actionQueued = false; if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
+  if (jumpQueued) { jumpQueued = false; if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
+  if (slideQueued) { slideQueued = false; if (!swings.active) moves.slide(); }
+  swings.blocked = moves.active;
   if (swings.active) swings.update(dt, mv);
+  else if (moves.active) { moves.update(dt, mv); swings.update(dt, mv); }
   else { player.update(dt, mv, !!inp.sprint); swings.update(dt, mv); }
+  player.xpMult = combo.mult;
+  combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
+  if (comboLostT > 0) { comboLostT -= dt; if (comboLostT <= 0 && combo.count < 2) comboEl.className = ''; }
+  // juice: slide dust + scrape, stretch while flying, particles
+  if (moves.mode === 'slide') {
+    const sp = moves.slideSpeed;
+    if (Math.random() < Math.min(1, sp / 5)) dust.emit(player.pos.x, player.pos.y + 0.05, player.pos.z, 1 + (sp > 7 ? 1 : 0), { speed: 0.8, up: 0.9, life: 0.55, dir: { x: -moves.vel.x / Math.max(sp, 0.1) * 0.3, z: -moves.vel.z / Math.max(sp, 0.1) * 0.3 } });
+    scrapeLevel(Math.min(1, sp / 9));
+  }
+  const airVy = swings.mode === 'air' ? swings.vel.y : moves.mode === 'air' ? moves.vel.y : 0;
+  squash.update(dt, Math.min(0.12, Math.abs(airVy) * 0.015));
+  dust.update(dt); spray.update(dt);
+  updateJumpLabel();
   updatePrompt();
   updateMarkers(dt);
   placeCamera(dt, false);
@@ -315,9 +416,14 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+function particleScale() {
+  const px = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(camera.fov * Math.PI / 360));
+  dust.mat.uniforms.uPx.value = px; spray.mat.uniforms.uPx.value = px;
+}
+particleScale();
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.setSize(innerWidth, innerHeight, false); particleScale();
   updateTouchUI();
 }
 addEventListener('resize', resize);
@@ -381,7 +487,18 @@ window.__game = {
   },
   cam,
   setVirtualInput(v) { virtual = v; },
-  teleport(x, z) { swings.cancel(); player.spawn(x, z); placeCamera(0, true); },
+  teleport(x, z) { swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); placeCamera(0, true); },
+  press(name) { if (name === 'jump' || name === 'dive') jumpQueued = true; else if (name === 'slide') slideQueued = true; else if (name === 'grab') actionQueued = true; },
+  get move() { return { mode: moves.mode, kind: moves.kind, diving: moves.diving, vel: { x: moves.vel.x, y: moves.vel.y, z: moves.vel.z }, slideSpeed: moves.slideSpeed, last: moves.last, diveAvailable: moves.diveAvailable(), canSlide: moves.canSlide() }; },
+  get combo() { return { count: combo.count, mult: combo.mult, timer: combo.timer, best: combo.best, lost: combo.lostCount, moves: [...combo.moves], shown: comboEl.classList.contains('show'), text: comboEl.textContent.replace(/\s+/g, ' ').trim() }; },
+  get carry() { return { ...player.carry }; },
+  get vel() { return { x: player.vel.x, z: player.vel.z }; },
+  get facing() { return player.facing; }, set facing(v) { player.facing = v; },
+  get fx() { return { dust: dust.alive, spray: spray.alive, squash: squash.s, fovKick: kick.fov }; },
+  get audio() { return { ready: sfxState.ready, muted: sfxState.muted, played: { ...sfxState.played } }; },
+  slideLimits: { min: SLIDE_MIN, max: SLIDE_MAX }, diveMin: DIVE_MIN, comboWindow: COMBO_WINDOW,
+  slopeDeg(x, z) { return moves.slopeAt(x, z).deg; },
+  fxBurst() { const p = player.pos; spray.emit(p.x + 3, p.y, p.z + 3, 60, { speed: 3, up: 7, life: 2.5 }); dust.emit(p.x, p.y, p.z, 20, { speed: 1.5, up: 1.5, life: 2.5 }); },
   debugView(px, py, pz, tx, ty, tz) {
     camera.position.set(px, py, pz); camera.lookAt(tx, ty, tz);
     sky.position.copy(camera.position); clouds.userData.face(camera); renderer.render(scene, camera);

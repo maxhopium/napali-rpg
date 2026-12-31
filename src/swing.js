@@ -223,6 +223,10 @@ export class Swings {
     this.last = null;            // { outcome: 'far'|'water'|'near'|'short', site, at, xp }
     this.onLand = null;          // callback(outcome, site, xp)
     this.swings = 0; this.landed = 0;
+    this.diving = false;         // head-first dive set at release (dive held) or in the air
+    this.flail = false;          // missed swing heading for the pool: cartoon flail
+    this.onRelease = null;       // callback(site, speed)
+    this.blocked = false;        // another move owns the hiker (no grab prompt)
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(); this._e = new THREE.Vector3();
     for (const s of sites) player.obstacles.push({ x: s.deck.x, z: s.deck.z, r: DECK_R });
     for (const o of built.obstacles || []) player.obstacles.push(o);
@@ -238,7 +242,7 @@ export class Swings {
   get mountedOrSwinging() { return this.mode === 'swing' || this.mode === 'mount'; }
   // nearest grabbable rope (hooked at its deck) within reach of the hiker
   findNear() {
-    if (this.active) return null;
+    if (this.active || this.blocked) return null;
     const p = this.player.pos;
     if (this.player.water.depth > SWIM_AT) return null;
     let best = null, bd = GRAB_R + DECK_R;
@@ -259,8 +263,11 @@ export class Swings {
     this.player.state = 'Swinging'; this.player.activeSkill = 'Climbing';
     return true;
   }
-  release() {
+  // head-first dive while flying off the rope
+  dive() { if (this.mode !== 'air') return false; this.diving = true; return true; }
+  release(dive = false) {
     if (this.mode !== 'swing' && this.mode !== 'mount') return false;
+    this.diving = !!dive; this.flail = false;
     const s = this.site;
     if (this.mode === 'mount') { this.mode = 'swing'; }
     // feet velocity on the rigid rope+body (radius L + HANG), plus a little push-off
@@ -269,7 +276,8 @@ export class Swings {
     this.feetAt(this.feet);
     this.mode = 'air'; this.t = 0;
     s.rope.th = this.th; s.rope.w = this.w; s.rope.freeT = 0;
-    this.player.state = 'Airborne';
+    this.player.state = this.diving ? 'Diving' : 'Airborne';
+    if (this.onRelease) this.onRelease(s, Math.hypot(this.vel.x, this.vel.y, this.vel.z));
     return true;
   }
   feetAt(out) {
@@ -310,6 +318,7 @@ export class Swings {
       for (let i = 0; i < n && this.mode === 'air'; i++) {
         this.vel.y -= G * h; this.feet.addScaledVector(this.vel, h);
         const w = this.waterAt(this.feet.x, this.feet.z);
+        this.flail = !this.diving && this.vel.y < 0 && w.depth > SWIM_AT;
         if (w.depth > SWIM_AT && this.feet.y <= w.level - 0.4) this.land('water', w);
         else if (w.depth <= SWIM_AT && this.feet.y <= w.ground + Math.max(0, w.depth)) this.land(null, w);
         else if (this.t > 8) this.land(null, w);
@@ -326,7 +335,7 @@ export class Swings {
     // which side of the pool did we come down on? (+ = toward the far bank)
     const off = (f.x - s.pool.x) * s.u.x + (f.z - s.pool.z) * s.u.z;
     let outcome;
-    if (kind === 'water') outcome = 'water';
+    if (kind === 'water') outcome = this.diving ? 'dive' : 'water';
     else if (off > 4 && w.depth < WADE_AT) outcome = 'far';
     else if (off < -4 && w.depth < WADE_AT) outcome = 'near';
     else outcome = 'short';
@@ -334,12 +343,15 @@ export class Swings {
     // hand back to the normal movement code at this spot (it decides swim / wade / walk)
     p.pos.x = f.x; p.pos.z = f.z;
     p.spawn(f.x, f.z);
-    p.state = outcome === 'water' ? 'Swimming' : 'Idle';
+    p.state = outcome === 'water' || outcome === 'dive' ? 'Swimming' : 'Idle';
     p.mesh.quaternion.identity();
+    // keep the swing's momentum: hold a direction and it carries straight into a run
+    if (outcome !== 'water' && outcome !== 'dive') p.setCarry(this.vel.x, this.vel.z);
+    const vel = { x: this.vel.x, y: this.vel.y, z: this.vel.z };
     let xp = 0;
     if (outcome === 'far') { xp = SWING_XP; p.addXP('Climbing', xp); p.activeSkill = 'Climbing'; this.landed++; }
-    this.last = { outcome, site: s.id, at: { x: f.x, y: f.y, z: f.z }, off, xp, t: this.t };
-    this.site = null;
+    this.last = { outcome, site: s.id, at: { x: f.x, y: f.y, z: f.z }, off, xp, t: this.t, vel };
+    this.site = null; this.diving = false; this.flail = false;
     if (this.onLand) this.onLand(outcome, s, xp);
   }
   // free ropes swing out, settle, then get pulled back to their deck hook
@@ -374,7 +386,7 @@ export class Swings {
     const p = this.player, u = p.mesh.userData, s = this.site, k = Math.min(1, dt * 10);
     const lerp = (a, b) => a + (b - a) * k;
     const yaw = Math.atan2(s.u.x, s.u.z); p.facing = yaw;
-    const tilt = phase === 'air' ? Math.max(-0.6, Math.min(0.6, -Math.atan2(this.vel.x * s.u.x + this.vel.z * s.u.z, 8) * 0.0)) : this.th;
+    const tilt = phase === 'air' ? (this.diving ? Math.min(1.8, 0.5 + this.t * 2.2) : 0) : this.th;
     // align body up with the rope (pitch about the across-river axis), facing the far bank
     const qy = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
     const qt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
@@ -388,5 +400,12 @@ export class Swings {
     u.legL.rotation.x = lerp(u.legL.rotation.x, -0.25 - kick); u.legR.rotation.x = lerp(u.legR.rotation.x, -0.15 - kick);
     u.body.position.y = lerp(u.body.position.y, 0); u.body.position.z = lerp(u.body.position.z, 0); u.body.rotation.x = lerp(u.body.rotation.x, 0);
     u.tail.rotation.x = -0.2 - Math.min(0.9, Math.abs(this.w) * 1.2);
+    if (phase === 'air' && this.diving) { // arms locked overhead, legs together
+      u.armL.rotation.x = -3.05; u.armR.rotation.x = -3.05; u.armL.rotation.z = 0.15; u.armR.rotation.z = -0.15; u.legL.rotation.x = 0.05; u.legR.rotation.x = 0.05;
+    } else if (phase === 'air' && this.flail) { // cartoon windmill flail on the way down to the pool
+      const t = performance.now() * 0.001;
+      u.armL.rotation.x = -t * 22; u.armR.rotation.x = -t * 22 + Math.PI; u.armL.rotation.z = -1.0; u.armR.rotation.z = 1.0;
+      u.legL.rotation.x = Math.sin(t * 25) * 0.9; u.legR.rotation.x = -Math.sin(t * 25) * 0.9;
+    }
   }
 }

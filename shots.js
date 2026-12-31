@@ -1,4 +1,4 @@
-// Saves the QA screenshots and the walk clip. node shots.js [--clip]
+// Saves the QA screenshots and clips. node shots.js [--clip | --rope | --rope-clip | --combo | --combo-clip]
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
 const fs = require('fs'); const { execSync } = require('child_process');
 const BASE = process.env.BASE || 'http://127.0.0.1:8737/index.html';
@@ -16,7 +16,62 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
   const walk = (page, sec, v = { f: 1, s: 0 }) => page.evaluate(([sec, v]) => { window.__game.setVirtualInput(v); window.__game.advance(1 / 30, Math.round(sec * 30)); window.__game.setVirtualInput(null); window.__game.advance(1 / 30, 8); }, [sec, v]);
   // rope swing helpers: stand at the deck, grab, swing, let go at the sweet spot
   const ROPE = process.argv.includes('--rope') || process.argv.includes('--rope-clip');
-  if (ROPE) {
+  // v0.4 combo shots: swing release -> run -> running slide -> slide dive, combo climbing
+  const COMBO = process.argv.includes('--combo') || process.argv.includes('--combo-clip');
+  if (COMBO) {
+    // one scripted step of the combo run; returns the phase. All input goes through the same queues as keys/touch.
+    const comboInit = (page) => page.evaluate(() => { const g = window.__game, s = g.swings[1];
+      g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 300, false); g.advance(1 / 30, 2, false);
+      g.cam.yaw = Math.atan2(s.u.x, s.u.z) - 0.5; g.cam.pitch = 0.16; g.cam.dist = 10.5; g.action(); g.advance(1 / 30, 12, false);
+      // pump on the rope until just before the sweet spot
+      let n = 0; while (n < 400 && !(g.swing.w > 0 && g.swing.th > 0.5)) { g.advance(1 / 120, 1, false); n++; }
+      // play on through one full back-swing, so the clip opens ~1.3 s before the release on the forward stroke
+      n = 0; while (n < 1200 && !(g.swing.w < 0)) { g.advance(1 / 120, 1, false); n++; }
+      n = 0; while (n < 1600 && !(g.swing.w > 0 && g.swing.th < -0.6)) { g.advance(1 / 120, 1, false); n++; }
+      window.__clip = { phase: 'swing', t: 0, tl: 0, s: 1 }; return true; });
+    const comboStep = (page, RUN) => page.evaluate((RUN) => { const g = window.__game, C = window.__clip, s = g.swings[C.s], dt = 1 / 30;
+      const yawTo = (y) => { let d = y - g.cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); g.cam.yaw += d * 0.18; };
+      if (C.phase === 'swing') { if (g.swing.w > 0 && g.swing.th > 0.5) { g.action(); g.setVirtualInput({ f: 1, s: 0, sprint: true }); C.phase = 'air'; } }
+      else if (C.phase === 'air') { yawTo(Math.atan2(s.u.x, s.u.z)); if (g.swing.mode === 'none') { C.phase = 'run'; C.tl = C.t; } }
+      else if (C.phase === 'run') { if (C.t - C.tl > RUN) { C.phase = 'turn'; C.yaw = Math.atan2(-s.u.x, -s.u.z); g.cam.yaw = C.yaw; } }
+      else if (C.phase === 'turn') { if (C.t - C.tl > RUN + 0.35) { g.press('slide'); C.phase = 'slide'; } }
+      else if (C.phase === 'slide') {
+        if (g.move.mode === 'slide') { const P = s.pool, v = g.move.vel, sp = Math.hypot(v.x, v.z); yawTo(Math.atan2(v.x, v.z));
+          const tx = P.x - g.pos.x, tz = P.z - g.pos.z, cr = (v.x * tz - v.z * tx) / (sp * Math.hypot(tx, tz) + 1e-6);
+          g.setVirtualInput({ f: 0, s: Math.max(-1, Math.min(1, cr * 4)) });
+          if (g.move.diveAvailable) { g.press('jump'); g.setVirtualInput(null); C.phase = 'dive'; } }
+      } else if (C.phase === 'dive') { if (g.move.mode === 'none') { C.phase = 'swim'; C.ts = C.t; } }
+      else if (C.phase === 'swim') { g.cam.yaw += 0.004; }
+      g.advance(dt, 1); C.t += dt;
+      return { phase: C.phase, combo: g.combo.count, mult: g.combo.mult, moves: g.combo.moves.join('>'), state: g.state, last: g.move.last && g.move.last.name, t: C.t };
+    }, RUN);
+    if (process.argv.includes('--combo')) {
+      for (const [w, h, mobile, name, stopAt] of [[1280, 800, false, 'combo-1280.png', 'dive'], [390, 844, true, 'combo-390.png', 'dive']]) {
+        const { ctx, page, errs } = await mk(w, h, mobile, '?manual=1&reset=1' + (mobile ? '' : '&quality=high'));
+        await comboInit(page); let st;
+        // stop mid-flight of the slide dive: combo pill at x3 and the hiker over the pool
+        for (let i = 0; i < 400; i++) { st = await comboStep(page, 0.8); if (st.phase === stopAt) { for (let k = 0; k < 9; k++) st = await comboStep(page, 0.8); break; } }
+        await page.waitForTimeout(500); await page.screenshot({ path: 'shots/' + name });
+        console.log(name, JSON.stringify(st), errs.length, 'errors'); await ctx.close();
+      }
+    } else {
+      fs.rmSync('shots/frames', { recursive: true, force: true }); fs.mkdirSync('shots/frames', { recursive: true });
+      const { ctx, page, errs } = await mk(1280, 720, false, '?manual=1&quality=high&reset=1');
+      await comboInit(page);
+      // start one full swing earlier so the clip opens on the rope
+      const N = 300; const trace = [];
+      for (let i = 0; i < N; i++) {
+        const st = await comboStep(page, 0.8);
+        if (i % 15 === 0 || (trace.length && trace[trace.length - 1].phase !== st.phase)) trace.push({ i, phase: st.phase, combo: st.combo, state: st.state });
+        await page.screenshot({ path: 'shots/frames/f' + String(i).padStart(4, '0') + '.jpg', type: 'jpeg', quality: 88 });
+      }
+      console.log('combo clip frames', N, JSON.stringify(trace.filter((x, k, a) => k === 0 || x.phase !== a[k - 1].phase || x.combo !== a[k - 1].combo)), errs.length, 'errors');
+      await ctx.close();
+      execSync('ffmpeg -y -loglevel error -framerate 30 -i shots/frames/f%04d.jpg -c:v libx264 -pix_fmt yuv420p -crf 22 -movflags +faststart shots/combo-run.mp4');
+      fs.rmSync('shots/frames', { recursive: true, force: true });
+      console.log('combo-run.mp4 written');
+    }
+  } else if (ROPE) {
     const setup = (page, si, yawMode) => page.evaluate(([si, yawMode]) => { const g = window.__game, s = g.swings[si];
       g.teleport(s.grabAt.x, s.grabAt.z);
       const fy = Math.atan2(s.u.x, s.u.z);
