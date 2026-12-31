@@ -12,8 +12,9 @@ const which = process.argv[2] || 'stills';
     page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); page.on('pageerror', (e) => errs.push(e.message));
     await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     await page.evaluate(() => { const g = window.__game, d = g.dem;
-      window.__walk = (n, sprint = false, stop, per = 1) => { for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 5, q = d.trailPoint(k);
-        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint }); g.advance(1 / 30, per, false); if (stop && stop()) break; } g.setVirtualInput(null); };
+      window.__walk = (n, sprint = false, stop, per = 1) => { let last = -1; for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), s = a ? a.s : 0, k = Math.round(s / 2) + 5, q = d.trailPoint(k);
+        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint: sprint === 'auto' ? g.loop.stamina > 40 && !g.loop.noSprint : sprint }); g.advance(1 / 30, per, false);
+        if (i % 45 === 44) { if (s - last < 0.6) g.press('jump'); last = s; } if (stop && stop()) break; } g.setVirtualInput(null); };
       window.__cap = (t) => { let c = document.getElementById('cap'); if (!c) { c = document.createElement('div'); c.id = 'cap'; c.style.cssText = 'position:fixed;left:50%;bottom:64px;transform:translateX(-50%);padding:5px 14px;border-radius:14px;background:rgba(20,33,58,.8);color:#fff;font:700 17px/1.3 system-ui,sans-serif;z-index:50;white-space:nowrap'; document.body.appendChild(c); } c.textContent = t; c.style.display = t ? '' : 'none'; };
       window.__nearCp = (i) => { const c = g.loop.checkpoints[i]; g.teleport(c.x - c.tx * 5, c.z - c.tz * 5); };
     });
@@ -32,12 +33,12 @@ const which = process.argv[2] || 'stills';
   } else if (which === 'stills') {
     const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1&quality=low');
     const res = await page.evaluate(() => { const g = window.__game, L = g.loop; L.toGate(0); g.advance(1 / 30, 3, false); window.__walk(200, true, () => !!L.run);
-      window.__walk(240, true); window.__nearCp(1); g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run); g.advance(1 / 30, 4); return L.last; });
-    await page.waitForTimeout(300); await page.screenshot({ path: 'shots/loop-card-390.png' }); console.log('loop-card-390', JSON.stringify(res && { t: res.time, s: res.stars, items: res.items }));
+      window.__walk(20000, 'auto', () => !L.run); g.advance(1 / 30, 4); return L.last; }); // the whole stretch on foot, no teleport
+    await page.waitForTimeout(300); await page.screenshot({ path: 'shots/loop-card-390.png' }); console.log('loop-card-390', JSON.stringify(res && { t: res.time, s: res.stars, combo: res.combo, rejected: res.rejected, items: res.items }));
     await page.evaluate(() => { const g = window.__game, L = g.loop; document.getElementById('card').hidden = true; L.toCamp(); g.advance(1 / 30, 10); L.openCamp(); });
     await page.waitForTimeout(300); await page.screenshot({ path: 'shots/camp-390.png' });
     const share = await page.evaluate(() => { const g = window.__game, L = g.loop; L.closeCamp(); L.armDaily(); L.toGate(L.daily.stretch); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run);
-      window.__walk(150, L.daily.mod !== 'nosprint'); window.__nearCp(L.daily.stretch + 1); g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run); g.advance(1 / 30, 4); return L.last && L.last.share; });
+      window.__walk(20000, 'auto', () => !L.run); g.advance(1 / 30, 4); return L.last && L.last.share; });
     await page.waitForTimeout(300); await page.screenshot({ path: 'shots/daily-share-390.png' }); console.log('daily share:\n' + share);
     console.log('stills', errs.length, 'errors'); await ctx.close();
   } else if (which === 'clip') {

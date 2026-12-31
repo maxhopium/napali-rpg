@@ -5,7 +5,7 @@ import { buildAmuletGeometry, amuletMaterial } from './amulet.js';
 // plus a daily seeded run with a shareable emoji result. Everything is code-built; progress lives in localStorage.
 
 export const LOOP_KEY = 'napali-rpg:loop';
-export const LOOP_V = 1;
+export const LOOP_V = 2;
 export const ITEMS = {
   apple: { label: 'mountain apple', emoji: '🍎', color: '#d2304a', food: 25 },
   guava: { label: 'guava', emoji: '🍈', color: '#f0c93e', food: 20 },
@@ -70,6 +70,10 @@ export function shareText(d, res) {
   return ['Daily Nāpali Run ' + d.date, CP_NAMES[d.stretch] + ' → ' + CP_NAMES[d.stretch + 1], mod.emoji + ' ' + mod.name + ' ' + (res.goal ? '✅' : '❌'),
     '⏱ ' + fmtTime(res.time) + '  🔗 ×' + res.combo + '  ' + stars, loot || '🌿'].join('\n');
 }
+// anti-shortcut guards: no run can beat the fastest the hero can physically move (sprint 3.8 m/s; MAX_V leaves margin for rope-swing
+// flings and slides), and every stretch has ordered, invisible midpoint markers that must be passed in turn
+export const MAX_V = 6.5, MARK_R = 16;
+export const minTime = (len) => len / MAX_V;
 export function defaultSave() { return { v: LOOP_V, items: { amulet: 0, stone: 0, kukui: 0, shell: 0 }, camp: 0, gear: {}, best: {}, daily: {}, runs: 0 }; }
 export function migrate(raw) {
   const s = defaultSave(); if (!raw || typeof raw !== 'object') return s;
@@ -113,14 +117,22 @@ export class LoopGame {
     this.cps = ks.map((k, i) => { const a = Math.max(0, k - 2), b = Math.min(N - 1, k + 2), tx = t.TX[b] - t.TX[a], tz = t.TZ[b] - t.TZ[a], l = Math.hypot(tx, tz) || 1;
       return { i, k, name: CP_NAMES[i], x: t.TX[k], z: t.TZ[k], tx: tx / l, tz: tz / l }; });
     this.stretches = Array.from({ length: NS }, (_, i) => i).map((i) => { const a = this.cps[i], b = this.cps[i + 1], len = t.TS[b.k] - t.TS[a.k];
-      return { i, from: a, to: b, len, par: Math.round(len / 2.4 + 6) }; });
+      const marks = [0.25, 0.5, 0.75].map((f) => { const k = Math.round(a.k + (b.k - a.k) * f); return { k, x: t.TX[k], z: t.TZ[k] }; });
+      return { i, from: a, to: b, len, par: Math.round(len / 2.4 + 6), minTime: minTime(len), marks }; });
     // save
-    this.save = this.load();
+    this.save = this.load(); this.cleaned = this.sanitize();
     this.run = null; this.armed = -1; this.nearGate = -1; this.card = null; this.daily = dailyFor(hstDate(), NS); this.dailyArmed = false; this.lastResult = null;
     this.fall = { on: false, drop: 0, prevY: 0 }; this.gullies = 0;
     this.buildGates(); this.buildPickups(); this.camp = this.findCamp(); this.buildCamp(); this.applyGear();
   }
   load() { try { return migrate(JSON.parse(localStorage.getItem(LOOP_KEY) || 'null')); } catch (e) { return defaultSave(); } }
+  // drop saved bests (and daily results) that no real run could have set: faster than the stretch's minimum plausible time
+  sanitize() {
+    let n = 0; const S = this.save;
+    for (const k of Object.keys(S.best)) { const st = this.stretches[+k], b = S.best[k]; if (!st || !b || !(b.time >= st.minTime)) { delete S.best[k]; n++; } }
+    for (const d of Object.keys(S.daily)) { const st = this.stretches[dailyFor(d, NS).stretch], b = S.daily[d]; if (!b || !(b.time >= st.minTime)) { delete S.daily[d]; n++; } }
+    if (n) this.persist(); return n;
+  }
   persist() { try { localStorage.setItem(LOOP_KEY, JSON.stringify(this.save)); } catch (e) { /* storage blocked */ } }
   get eff() { return gearEffects(this.save.gear); }
   applyGear() { const e = this.eff; this.player.gear = e; this.swings.grabR = e.grabR; if (this.onGear) this.onGear(e); }
@@ -220,12 +232,17 @@ export class LoopGame {
   // ---------- runs ----------
   startRun(i, daily = false) {
     this.respawn(i, daily);
-    this.run = { i, time: 0, combo: 0, items: {}, swings: 0, guava: 0, daily, sprinted: false };
+    this.run = { i, time: 0, combo: 0, items: {}, swings: 0, guava: 0, daily, sprinted: false, next: 0 };
     this.save.runs++; this.persist(); if (this.onRun) this.onRun('start', this.run);
   }
   finishRun() {
     const r = this.run, s = this.stretches[r.i]; this.run = null;
     const combo = r.daily && this.daily.mod === 'swings' ? r.swings : r.combo;
+    const reject = r.next < s.marks.length ? 'missed' : r.time < s.minTime ? 'fast' : null;
+    if (reject) { // fail-soft: items found stay found, but no best, stars, unlock or daily result
+      const res = { i: r.i, time: r.time, combo, stars: 0, items: r.items, newBest: false, unlocked: [], daily: r.daily, par: s.par, rejected: reject, marks: r.next + '/' + s.marks.length };
+      this.persist(); this.lastResult = res; if (this.onRun) this.onRun('finish', res); return res;
+    }
     const stars = computeStars(r.time, combo, s.par), prev = this.save.best[r.i];
     const wasUnlocked = this.stretches.map((q) => isUnlocked(this.save, q.i));
     const newBest = !prev || r.time < prev.time;
@@ -275,6 +292,7 @@ export class LoopGame {
       const r = this.run, s = this.stretches[r.i];
       r.time += dt; r.combo = Math.max(r.combo, this.combo.count);
       if (ctx.sprint) r.sprinted = true;
+      const m = s.marks[r.next]; if (m && Math.hypot(p.x - m.x, p.z - m.z) < MARK_R) r.next++;
       if (Math.hypot(p.x - s.to.x, p.z - s.to.z) < 4.5) this.finishRun();
       else if (k < s.from.k - 25) this.cancelRun('turned back');
     } else {

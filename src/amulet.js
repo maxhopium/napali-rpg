@@ -39,8 +39,9 @@ export function buildAmuletGeometry(rare = false) {
     put(parts, flat(circle(0.03, 5)), g1, x + 0.02, y + 0.015, 0.072);             // speckle / chatoyant glint
   }
   // silver five-petal flower on the chest
-  const f = new THREE.Shape(); for (let i = 0; i <= 10; i++) { const a = i / 10 * Math.PI * 2 + 0.3, r = i % 2 ? 0.025 : 0.075; i ? f.lineTo(Math.cos(a) * r, Math.sin(a) * r) : f.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
-  put(parts, flat(f, 0.012), COL.silver, 0.06, -0.02, 0.04);
+  // five round petals (overlapping discs) around a raised domed centre, so it reads as a flower and not a star
+  for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2 + Math.PI / 2; put(parts, flat(circle(0.036, 9)), COL.silver, 0.06 + Math.cos(a) * 0.042, -0.02 + Math.sin(a) * 0.042, 0.04 + i * 0.0015); }
+  put(parts, flat(circle(0.022, 7)), COL.gold, 0.06, -0.02, 0.05);
   // bent copper arm riveted across the chest (a V)
   put(parts, new THREE.BoxGeometry(0.06, 0.2, 0.02), COL.copper, -0.03, -0.25, 0.04, 0.55);
   put(parts, new THREE.BoxGeometry(0.06, 0.22, 0.02), COL.copper, 0.08, -0.24, 0.04, -0.6);

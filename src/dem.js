@@ -201,6 +201,20 @@ export function makeDemWorld(dem, quality) {
     if (across > HW + 1.5) return; const w = 1 - sstep(3.5, 6, along); if (w <= 0) return;
     Hl[id] = Math.max(Hl[id], Hl[id] + (c.lv - 0.3 - Hl[id]) * w);
   });
+  // trail fords: wherever the main trail itself runs through the stream bed (it hugs the water above the crossings), lift a 2.4 m
+  // tread to wading depth so a clear route always exists; pools keep their swim depth
+  { const P = mainTrail.pts;
+    for (let k = 0; k < P.length - 1; k++) {
+      const [ax, az] = P[k], [bx, bz] = P[k + 1];
+      forNodes((ax + bx) / 2, (az + bz) / 2, Math.hypot(bx - ax, bz - az) / 2 + 3.5, (id, x, z) => {
+        const ex = bx - ax, ez = bz - az, ll = ex * ex + ez * ez || 1, u = clamp(((x - ax) * ex + (z - az) * ez) / ll, 0, 1);
+        const dd = Math.hypot(x - ax - ex * u, z - az - ez * u); if (dd > 2.4) return;
+        if (pools.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 2)) return;
+        const r = nearestStream(x, z, HW + 1.5); if (!r) return;
+        const bed = levelAt(r.k, r.t) - 0.32 - Math.max(0, dd - 1.4) * 0.25; if (Hl[id] < bed) Hl[id] = bed;
+      });
+    }
+  }
   // trail bench: the real trail is cut into the hillside, so flatten a ~4.5 m tread (eased out to 6.5 m) along each trail at a smoothed
   // profile (the 1-3.5 m lattice blurs switchbacks into faces that would otherwise read as climbs)
   let trailGrade = 0;

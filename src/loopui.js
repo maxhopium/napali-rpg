@@ -27,7 +27,7 @@ export function mountLoopUI(loop, o) {
   function showCard(res) {
     const s = loop.stretches[res.i];
     let h = '<div class="hd">' + (res.daily ? 'Daily Nāpali Run · ' : 'Stretch ' + (res.i + 1) + ' · ') + CP_NAMES[res.i] + ' → ' + CP_NAMES[res.i + 1] + '</div>' +
-      '<div class="big">' + stars(res.stars) + '</div>' +
+      (res.rejected ? '<div class="miss">🌿 Missed a checkpoint, so this one doesn\'t count toward a best. Follow the trail all the way and it will.</div>' : '<div class="big">' + stars(res.stars) + '</div>') +
       '<div class="row"><span>Time</span><b>' + fmtTime(res.time) + (res.newBest ? ' <em>best!</em>' : '') + '</b></div>' +
       '<div class="row"><span>Best combo</span><b>×' + res.combo + '</b></div>' +
       '<div class="row"><span>Found</span><b>' + itemsLine(res.items) + '</b></div>' +
@@ -35,9 +35,9 @@ export function mountLoopUI(loop, o) {
     if (res.unlocked.length) h += '<div class="unl">Unlocked: ' + res.unlocked.map((i) => CP_NAMES[i] + ' → ' + CP_NAMES[i + 1]).join(', ') + '</div>';
     if (res.share) { ui.lastShare = res.share; h += '<pre class="share">' + res.share.replace(/</g, '&lt;') + '</pre><button type="button" id="copyshare">Copy result</button>'; }
     h += '<div class="btns"><button type="button" id="cardgo">Keep going</button><button type="button" id="cardcamp">Back to camp</button></div>';
-    card.innerHTML = h; card.hidden = false; cardT = res.share ? 1e9 : 9;
-    $('cardgo').onclick = () => { card.hidden = true; };
-    $('cardcamp').onclick = () => { card.hidden = true; o.toCamp(); };
+    card.innerHTML = h; card.hidden = false; document.body.classList.add('card-open'); cardT = res.share ? 1e9 : 9;
+    $('cardgo').onclick = () => { card.hidden = true; document.body.classList.remove('card-open'); };
+    $('cardcamp').onclick = () => { card.hidden = true; document.body.classList.remove('card-open'); o.toCamp(); };
     if (res.share) $('copyshare').onclick = async () => { const ok = await copyText(res.share); $('copyshare').textContent = ok ? 'Copied!' : 'Copy failed: select the text above'; };
   }
   ui.showCard = showCard;
@@ -78,6 +78,7 @@ export function mountLoopUI(loop, o) {
     tickCounter();
     if (popT > 0) { popT -= dt; if (popT <= 0) pop.className = ''; }
     if (cardT > 0 && !card.hidden) { cardT -= dt; if (cardT <= 0) card.hidden = true; }
+    document.body.classList.toggle('card-open', !card.hidden);
     const p = loop.player.pos, nearCamp = Math.hypot(p.x - loop.camp.x, p.z - loop.camp.z) < 10;
     if (campBtn.hidden === nearCamp) campBtn.hidden = !nearCamp;
     if (!nearCamp && open) ui.closeCamp();

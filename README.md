@@ -318,6 +318,13 @@ To pay for them on phones the low-quality tree count went from 222 to 185 (proce
 `node shots.js --hero stills|turntable|anims|dog` saves `shots/hero-1280.png`, `shots/hero-390.png`,
 `shots/hero-turntable.mp4`, `shots/hero-anims.mp4` and `shots/dog-follow.mp4`.
 
+## v0.7.1: loop fixes
+
+- Fair times: each stretch has three invisible midpoint markers that must be passed in order, and a time faster than the stretch length ÷ 6.5 m/s (sprint plus margin) is rejected. A rejected run keeps what you found but records no best, with a gentle "missed a checkpoint" note. Saves move to v2, and any stored best or daily time that no real run could set is cleared on load.
+- A clear route at every crossing: where the trail runs through the stream bed, a 2.4 m wadeable tread is lifted out of the deep holes. The test suite walks the whole trail from the beach to the falls on foot, through all 8 crossings, with no teleport.
+- At narrow widths the HUD steps aside while the results card is open.
+- The amulet's silver flower has five round petals around a gold centre.
+
 ## v0.7: the gameplay loop
 
 One session is one stretch of the real trail (about 2–5 minutes), and it leaves a reason to come back.

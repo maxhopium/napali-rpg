@@ -770,17 +770,26 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     try { await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin }); } catch (e) { /* not supported */ }
     await page.evaluate(() => {
       const g = window.__game, d = g.dem;
-      window.__walk = (n, sprint = false, stop) => { for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 5, q = d.trailPoint(k);
-        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint }); g.advance(1 / 30, 1, false); if (stop && stop()) break; } g.setVirtualInput(null); };
+      // trail walker: steers along the trail like a player; sprint 'auto' sprints while stamina > 40; hops if it stalls
+      window.__walk = (n, sprint = false, stop) => { let last = -1; for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), s = a ? a.s : 0, k = Math.round(s / 2) + 5, q = d.trailPoint(k);
+        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint: sprint === 'auto' ? g.loop.stamina > 40 : sprint }); g.advance(1 / 30, 1, false);
+        if (i % 45 === 44) { if (s - last < 0.6) g.press('jump'); last = s; } if (stop && stop()) break; } g.setVirtualInput(null); };
     });
     const L1 = await page.evaluate(() => {
       const g = window.__game, L = g.loop, r = {};
-      r.cps = L.checkpoints.map((c) => c.name); r.icon = !!document.querySelector('#amulets svg.amulet-ico');
+      r.cps = L.checkpoints.map((c) => c.name); r.stretch0len = Math.round(L.stretches[0].len); r.icon = !!document.querySelector('#amulets svg.amulet-ico');
       // gates: cross the start gate -> timed run; reach the next gate -> finished, banked, results card
       L.toGate(0); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); r.started = L.run && { i: L.run.i, t: L.run.time };
       window.__walk(60); r.ticking = L.run && L.run.time > r.started.t;
-      { const c = L.checkpoints[1]; g.teleport(c.x - c.tx * 5, c.z - c.tz * 5); } g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run); r.last = L.last; r.card = !document.getElementById('card').hidden && document.getElementById('card').textContent.includes('Best combo');
+      window.__walk(20000, 'auto', () => !L.run); r.last = L.last; r.card = !document.getElementById('card').hidden && document.getElementById('card').textContent.includes('Best combo');
       r.best0 = L.save.best[0]; r.hud = document.getElementById('runhud').textContent;
+      // anti-shortcut: skipping the ordered midpoint markers, or a time faster than the stretch allows, is rejected (no best)
+      const S0 = g.loop.stretches[0], c1 = L.checkpoints[1], toFinish = () => { g.teleport(c1.x - c1.tx * 5, c1.z - c1.tz * 5); g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run); };
+      L.toGate(0); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); toFinish();
+      r.skip = { started: true, rej: L.last && L.last.rejected, marks: L.last && L.last.marks, time: L.last && L.last.time, best: L.save.best[0] && L.save.best[0].time, note: document.getElementById('card').textContent.includes('Missed a checkpoint') };
+      L.toGate(0); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run);
+      for (const m of S0.marks) { g.teleport(m.x, m.z); g.advance(1 / 30, 2, false); } toFinish();
+      r.fast = { rej: L.last && L.last.rejected, marks: L.last && L.last.marks, time: L.last && L.last.time, min: S0.minTime, best: L.save.best[0] && L.save.best[0].time, stars: L.last && L.last.stars };
       // pickups: common amulet +1, rare amulet +5, food refills stamina
       const items = L.items, a0 = L.save.items.amulet || 0;
       const ci = items.findIndex((i) => i.kind === 'amulet' && !i.rare && !i.got && i.s === 1), ri = items.findIndex((i) => i.kind === 'amulet' && i.rare && !i.got);
@@ -805,6 +814,8 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     });
     ok(L1.cps.join('>') === 'Beach>Valley trail>Stream crossing>Swing grove>Mid-valley lookout>Falls' && L1.started && L1.started.i === 0 && L1.ticking, 'start gate at the beach starts a timed run (' + L1.cps.join(' → ') + ')');
     ok(L1.last && L1.last.i === 0 && L1.last.time > 0 && L1.last.stars >= 1 && L1.card && L1.best0 && L1.best0.time === L1.last.time, 'finish gate banks the run: ' + (L1.last ? L1.last.time.toFixed(1) + ' s, ' + L1.last.stars + '★, combo ×' + L1.last.combo : '-') + ', results card shown');
+    ok(L1.skip.rej === 'missed' && L1.skip.best === L1.best0.time && L1.skip.note, 'skipping ahead past the midpoint markers is rejected (' + L1.skip.marks + ' markers, ' + (L1.skip.time || 0).toFixed(1) + ' s): no best recorded, gentle "missed a checkpoint" note');
+    ok(L1.fast.rej === 'fast' && L1.fast.time < L1.fast.min && L1.fast.best === L1.best0.time && L1.fast.stars === 0, 'an impossible time is rejected even with every marker passed (' + (L1.fast.time || 0).toFixed(1) + ' s < ' + L1.fast.min.toFixed(1) + ' s minimum for ' + L1.stretch0len + ' m): best stays ' + L1.best0.time.toFixed(1) + ' s');
     ok(L1.amulet.a1 === L1.amulet.a0 + 1 && L1.amulet.a2 === L1.amulet.a1 + 5 && L1.amulet.got && L1.amulet.hudCount === L1.amulet.a2 && L1.icon, 'amulets collect: common +1, rare (' + L1.amulet.rare + ') +5, HUD counter ' + L1.amulet.hudCount + ' with the amulet icon');
     ok(L1.food.s1 >= L1.food.s0 + 15, 'a ' + L1.food.kind + ' refills stamina (' + L1.food.s0.toFixed(0) + ' -> ' + L1.food.s1.toFixed(0) + ')');
     ok(L1.respawn.run === 1 && L1.respawn.common && L1.respawn.food, 'pickups respawn when a new run starts on their stretch');
@@ -816,14 +827,18 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     // camp purchases deduct amulets and persist across a reload
     const C1 = await page.evaluate(() => { const L = window.__game.loop; L.grant({ amulet: 20, shell: 4 }); const a = L.save.items.amulet; const ok1 = L.buy('camp'); const a2 = L.save.items.amulet; const ok2 = L.buy('slippers');
       return { a, a2, a3: L.save.items.amulet, ok1, ok2, camp: L.camp.level, campTris: L.camp.tris, stored: JSON.parse(L.stored) }; });
+    await page.evaluate(() => { const k = 'napali-rpg:loop', s = JSON.parse(localStorage.getItem(k)); s.v = 1; s.best[2] = { time: 8.4, combo: 0, stars: 3 }; s.daily['2026-12-29'] = { time: 5.5, stars: 2, goal: true }; localStorage.setItem(k, JSON.stringify(s)); });
     await page.goto(page.url().replace('reset=1', 'reset=0')); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     await page.evaluate(() => {
       const g = window.__game, d = g.dem;
-      window.__walk = (n, sprint = false, stop) => { for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), k = Math.round((a ? a.s : 0) / 2) + 5, q = d.trailPoint(k);
-        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint }); g.advance(1 / 30, 1, false); if (stop && stop()) break; } g.setVirtualInput(null); };
+      // trail walker: steers along the trail like a player; sprint 'auto' sprints while stamina > 40; hops if it stalls
+      window.__walk = (n, sprint = false, stop) => { let last = -1; for (let i = 0; i < n; i++) { const a = d.trailArc(g.pos.x, g.pos.z), s = a ? a.s : 0, k = Math.round(s / 2) + 5, q = d.trailPoint(k);
+        g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint: sprint === 'auto' ? g.loop.stamina > 40 : sprint }); g.advance(1 / 30, 1, false);
+        if (i % 45 === 44) { if (s - last < 0.6) g.press('jump'); last = s; } if (stop && stop()) break; } g.setVirtualInput(null); };
     });
-    const C2 = await page.evaluate(() => { const L = window.__game.loop; return { camp: L.camp.level, am: L.save.items.amulet, slippers: !!L.save.gear.slippers, v: L.save.v, max: L.eff.staminaMax }; });
-    ok(C1.ok1 && C1.a2 === C1.a - 5 && C1.ok2 && C1.a3 === C1.a2 - 4 && C1.camp === 1 && C1.stored.camp === 1 && C2.camp === 1 && C2.am === C1.a3 && C2.slippers && C2.v === 1, 'camp: tarp costs 5 amulets, slippers 4; both persist across a reload (save v' + C2.v + ', ' + C2.am + ' amulets left)');
+    const C2 = await page.evaluate(() => { const L = window.__game.loop, S = L.save; return { camp: L.camp.level, am: S.items.amulet, slippers: !!S.gear.slippers, v: S.v, max: L.eff.staminaMax, cleaned: L.cleaned, b2: S.best[2], dOld: S.daily['2026-12-29'], b0: S.best[0], stored: JSON.parse(L.stored) }; });
+    ok(C2.cleaned === 2 && !C2.b2 && !C2.dOld && C2.b0 && C2.b0.time >= 60 && !C2.stored.best[2] && C2.v === 2, 'an old save with impossible times (8.4 s best, 5.5 s daily) is migrated to v' + C2.v + ': ' + C2.cleaned + ' impossible entries cleared, the real best (' + (C2.b0 ? C2.b0.time.toFixed(1) : '-') + ' s) kept');
+    ok(C1.ok1 && C1.a2 === C1.a - 5 && C1.ok2 && C1.a3 === C1.a2 - 4 && C1.camp === 1 && C1.stored.camp === 1 && C2.camp === 1 && C2.am === C1.a3 && C2.slippers && C2.v === 2, 'camp: tarp costs 5 amulets, slippers 4; both persist across a reload (save v' + C2.v + ', ' + C2.am + ' amulets left)');
     // gear effects, measured
     const G = await page.evaluate(() => {
       const g = window.__game, L = g.loop, d = g.dem, r = {};
@@ -847,16 +862,40 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       r.a = L.dailyFor('2026-12-30'); r.b = L.dailyFor('2026-12-30'); r.c = L.dailyFor('2026-12-31');
       r.hst = L.hstDate(new Date('2026-12-31T05:00:00Z')); r.today = L.daily;
       L.armDaily(); L.toGate(L.daily.stretch); g.advance(1 / 30, 3, false); window.__walk(240, false, () => !!L.run); r.run = L.run && { daily: L.run.daily, i: L.run.i };
-      { const c = L.checkpoints[L.daily.stretch + 1]; g.teleport(c.x - c.tx * 5, c.z - c.tz * 5); } g.advance(1 / 30, 2, false); window.__walk(200, false, () => !L.run);
+      window.__walk(20000, 'auto', () => !L.run); r.dailyRes = L.last && { rejected: L.last.rejected || null, time: L.last.time };
       r.share = L.last && L.last.share; const btn = document.getElementById('copyshare'); r.btn = !!btn;
       if (btn) { btn.click(); await new Promise((res) => setTimeout(res, 300)); r.btnText = btn.textContent; }
       r.copied = window.__copied; try { r.clip = await navigator.clipboard.readText(); } catch (e) { r.clip = null; }
       return r;
     });
     ok(JSON.stringify(D.a) === JSON.stringify(D.b) && D.hst === '2026-12-30' && D.a.stretch >= 0 && D.a.stretch < 5 && ['swings', 'nosprint', 'guava10'].includes(D.a.mod), 'daily run seed is stable for an HST date (2026-12-30 -> stretch ' + (D.a.stretch + 1) + ', ' + D.a.mod + '; 12-31 -> stretch ' + (D.c.stretch + 1) + ', ' + D.c.mod + ')');
-    ok(D.run && D.run.daily && typeof D.share === 'string' && D.share.length > 20 && !/https?:|www\.|:\/\/|\.(com|net|org|io|app)\b/i.test(D.share) && /⏱/.test(D.share), 'daily share text has emoji and no links: ' + JSON.stringify(D.share));
+    ok(D.run && D.run.daily && D.dailyRes && !D.dailyRes.rejected && typeof D.share === 'string' && D.share.length > 20 && !/https?:|www\.|:\/\/|\.(com|net|org|io|app)\b/i.test(D.share) && /⏱/.test(D.share), 'daily share text has emoji and no links: ' + JSON.stringify(D.share));
     ok(D.btn && D.copied === D.share && (D.clip === null || D.clip === D.share), 'copy button puts the share text on the clipboard (' + (D.clip === null ? 'clipboard read not permitted; copy handler verified' : 'read back from navigator.clipboard') + ', button: ' + D.btnText + ')');
     ok(log.length === 0, 'gameplay loop checks: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  console.log('Trail walk (v0.7.1): beach to the falls on foot, through every stream crossing, no teleport');
+  {
+    const { ctx, page, log } = await open(browser, 800, 600, '?manual=1&reset=1&quality=low&terrain=dem', false);
+    await page.evaluate(() => { const g = window.__game, d = g.dem, a0 = d.trailArc(g.pos.x, g.pos.z);
+      window.__TW = { n: 0, hops: 0, last: -1, maxStep: 0, s0: a0.s, s: a0.s, px: g.pos.x, pz: g.pos.z, wet: 0,
+        cross: d.crossings.map((c) => { const a = d.trailArc(c.x, c.z); return { kind: c.kind, s: a.s, off: a.d, x: c.x, z: c.z, min: Infinity }; }).filter((c) => c.off < 10 && c.s > a0.s + 2).sort((p, q) => p.s - q.s) }; });
+    let tw;
+    for (let chunk = 0; chunk < 40; chunk++) {
+      tw = await page.evaluate(() => { const g = window.__game, d = g.dem, W = window.__TW;
+        for (let i = 0; i < 3000; i++) { const a = d.trailArc(g.pos.x, g.pos.z), s = a ? a.s : 0, q = d.trailPoint(Math.round(s / 2) + 4);
+          g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0, sprint: g.loop.stamina > 40 }); g.advance(1 / 30, 1, false); W.n++;
+          const st = Math.hypot(g.pos.x - W.px, g.pos.z - W.pz); W.maxStep = Math.max(W.maxStep, st); W.px = g.pos.x; W.pz = g.pos.z; W.s = Math.max(W.s, s);
+          if (g.state === 'Swimming') W.wet++;
+          for (const c of W.cross) c.min = Math.min(c.min, Math.hypot(g.pos.x - c.x, g.pos.z - c.z));
+          if (W.n % 45 === 0) { if (s - W.last < 0.6) { W.hops++; g.press('jump'); } W.last = s; }
+          if (s >= d.trailLength - 6) { W.done = true; break; } }
+        g.setVirtualInput(null); return { ...W, len: d.trailLength }; });
+      if (tw.done) break;
+    }
+    const passed = tw.cross.filter((c) => c.min < 6).length;
+    ok(tw.done && passed === tw.cross.length && tw.cross.length >= 8 && tw.maxStep < 1, 'walked the whole trail on foot: ' + Math.round(tw.s - tw.s0) + ' m from the beach to the falls in ' + Math.round(tw.n / 30) + ' s of game time, through all ' + passed + '/' + tw.cross.length + ' stream crossings (' + tw.cross.map((c) => c.kind + ' @' + Math.round(c.s) + ' m').join(', ') + '), largest single step ' + tw.maxStep.toFixed(2) + ' m (no teleport), ' + tw.hops + ' hops, ' + (tw.wet / 30).toFixed(1) + ' s swimming');
+    ok(log.length === 0, 'trail walk: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
   for (const [w, h, mobile] of [[390, 844, true], [768, 1024, true], [1280, 800, false]]) {
@@ -866,6 +905,13 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     await page.waitForTimeout(300);
     const ov = await page.evaluate(() => ({ menu: !document.getElementById('campmenu').hidden, mr: document.getElementById('campmenu').getBoundingClientRect().right, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, iw: innerWidth, ih: innerHeight, dog: !!window.__game.dog }));
     ok(ov.sw <= ov.iw && ov.sh <= ov.ih && ov.dog && ov.menu && ov.mr <= ov.iw && log.length === 0, w + 'x' + h + ': v0.7 build loads, camp menu open, no overflow and 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    const cv = await page.evaluate(async () => { const L = window.__game.loop; L.closeCamp(); L.showCard({ i: 0, time: 301.2, combo: 3, stars: 2, items: { amulet: 4, stone: 1 }, newBest: true, unlocked: [1], daily: false, par: 271 });
+      await new Promise((r) => setTimeout(r, 300)); const card = document.getElementById('card'), cr = card.getBoundingClientRect(), hits = [];
+      for (const id of ['badge', 'panel', 'amulets', 'runhud', 'toast', 'pop', 'combo', 'current', 'teaser', 'hint', 'prompt', 'campbtn', 'mute', 'joy', 'sprint', 'grab', 'jump', 'slide']) { const e = document.getElementById(id); if (!e) continue;
+        const cs = getComputedStyle(e), r = e.getBoundingClientRect(); if (e.hidden || cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0 || r.width === 0 || r.height === 0) continue;
+        if (r.left < cr.right && r.right > cr.left && r.top < cr.bottom && r.bottom > cr.top) hits.push(id + ' ' + [r.left, r.top, r.right, r.bottom].map(Math.round).join(',')); }
+      return { shown: !card.hidden, card: [cr.left, cr.top, cr.right, cr.bottom].map(Math.round).join(','), hits, sw: document.documentElement.scrollWidth, iw: innerWidth }; });
+    ok(cv.shown && cv.hits.length === 0 && cv.sw <= cv.iw, w + 'x' + h + ': results card (' + cv.card + ') overlaps no visible HUD element' + (cv.hits.length ? ' -> OVERLAP ' + cv.hits.join(' | ') : ''));
     await ctx.close();
   }
   await browser.close();

@@ -697,7 +697,7 @@ window.__game = {
   },
   loop: loop && {
     get checkpoints() { return loop.cps.map((c) => ({ i: c.i, k: c.k, name: c.name, x: c.x, z: c.z, tx: c.tx, tz: c.tz })); },
-    get stretches() { return loop.stretches.map((s) => ({ i: s.i, len: s.len, par: s.par, from: s.from.i, to: s.to.i })); },
+    get stretches() { return loop.stretches.map((s) => ({ i: s.i, len: s.len, par: s.par, from: s.from.i, to: s.to.i, minTime: s.minTime, marks: s.marks.map((m) => ({ x: m.x, z: m.z, k: m.k })) })); }, get cleaned() { return loop.cleaned; },
     get run() { return loop.run && { ...loop.run, items: { ...loop.run.items } }; }, get last() { return loop.lastResult; },
     get save() { return JSON.parse(JSON.stringify(loop.save)); }, get stored() { return localStorage.getItem(LOOP_KEY); },
     get items() { return loop.items.map((it) => ({ kind: it.kind, x: it.x, y: it.y, z: it.z, s: it.s, rare: it.rare || '', got: it.got, dailyOnly: !!it.dailyOnly })); },

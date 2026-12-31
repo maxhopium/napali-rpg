@@ -122,3 +122,7 @@ body.touch #jump,body.touch #slide{display:block}
 #campmenu .hk{opacity:.6;text-transform:none}
 #campbtn{position:fixed;right:12px;top:max(64px,calc(env(safe-area-inset-top) + 52px));min-height:44px;padding:8px 14px;border-radius:999px;border:2px solid #123a5c;
   background:#fff;color:#123a5c;font-weight:800;font-size:14px;box-shadow:0 2px 0 #123a5c;z-index:15;touch-action:manipulation}
+
+/* v0.7.1: on narrow screens the results card owns the top of the screen; the HUD steps aside while it shows */
+@media (max-width:700px){body.card-open #badge,body.card-open #panel,body.card-open #runhud,body.card-open #toast,body.card-open #pop,body.card-open #combo,body.card-open #current,body.card-open #teaser,body.card-open #prompt,body.card-open #campbtn,body.card-open #mute{visibility:hidden}}
+#card .miss{background:#eef6fb;border-radius:8px;padding:8px 10px;margin:4px 0 8px;font-size:13px;line-height:1.35;color:#123a5c}
