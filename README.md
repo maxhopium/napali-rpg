@@ -1,8 +1,9 @@
-# Nāpali · Hanakāpīʻai Valley (v0.2 prototype)
+# Nāpali · Hanakāpīʻai Valley (v0.3 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
 Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a 91 m waterfall) and a
-light RPG layer (stamina, three skills, trail markers and a ridge lookout). Everything is generated in code and shaders. There are no downloaded
+light RPG layer (stamina, three skills, trail markers and a ridge lookout), plus rope swings hanging from
+banyan trees over the river pools. Everything is generated in code and shaders. There are no downloaded
 models, textures, HDRIs, fonts or audio. The only library is Three.js r171 (0.171.0, MIT), vendored in
 `vendor/` so it runs offline.
 
@@ -23,6 +24,8 @@ python3 -m http.server 8737
 | Move | WASD or arrow keys | on-screen joystick (bottom left) |
 | Sprint | hold Shift | hold the Sprint button (bottom right) |
 | Look around | drag with the mouse, wheel to zoom (2.5–40 m) | drag anywhere outside the joystick |
+| Grab / let go of a rope | E (prompt "E to grab" near a launch deck) | Grab / Let go button (right side, above Sprint) |
+| Pump a swing | W/S (forward/back toward the far bank) | joystick forward/back |
 | fps readout | F | add `?fps=1` |
 
 ## Stamina and skills
@@ -76,6 +79,44 @@ Movement states: **Walking/Running** on gentle ground; **Wading** in shallow wat
 above 33°; **Blocked** above your climbing limit; **Sliding** above max(63°, limit + 4°) or when winded
 on a climb; **Swimming** in water deeper than about 0.9 m.
 
+## Rope swings and banyans
+
+Three rope swings cross the river at the three deepest pools (z ≈ −160, −470 and −660 m; the −660 basin was
+widened from r 6 to r 9 m and deepened to 2.2 m so it works as a swimming hole). Each hangs from a big banyan
+on one bank, with a plank launch deck, ladder and tie-off post. Bank to bank is 21–22 m; the pool under the rope
+is 2.4–2.7 m deep.
+
+- **Grab.** Walk up to the deck's ladder side: "E to grab" (desktop) or a **Grab** button (touch, 84 px, right
+  side above Sprint, clear of the joystick). The hiker hops onto the deck edge with a small run-up (3 m/s) and
+  hangs from the rope's knot, arms up, body lined up with the rope.
+- **Swing.** A real pendulum: 12 m rope from the limb, g = 9.8 m/s², light air drag (2%/s), integrated at 4
+  sub-steps per frame. From the ~49° launch angle the arc peaks around 50° on the far side (period ≈ 7.3 s).
+  Pushing forward/back in step with the swing pumps it higher (up to ~72°, where the rope goes slack).
+- **Let go.** Same key/button. The hiker leaves with the rope's velocity (plus a 1 m/s push-off) and flies as
+  a projectile. Land on dry ground on the far bank for **+12 Climbing XP** ("Rope swing!" toast, saved). Let go
+  too early and you splash into the pool and the normal swim takes over; land back on the near side or in the
+  shallows and nothing happens. The free rope swings on, settles and is pulled back to its deck post.
+- **Why Climbing, not a new Agility skill:** rope work is grip and upper-body strength, which is what Climbing
+  already stands for (its level raises your grip angle). It keeps the 390 px HUD at three compact rows and the
+  save format unchanged. An Agility skill can be split out later if more moves (jumps, balance beams) arrive.
+
+**Banyans.** Seven procedural cel-shaded banyans: the three swing trees plus four smaller ones scattered on the
+valley floor about 30 m from the river (z ≈ −55, −330, −560, −770). Each is built in `src/banyan.js` from a fused trunk
+of pale grey-white columns with dark furrow streaks and buttress flares, gnarled pale limbs with knuckles, thin
+hanging aerial roots (some reach the ground and thicken into prop-root pillars), heart-shaped pothos-style
+vine leaves weaving up the lower trunk, and a broad, flattened, gappy canopy with pale yellow-green sun-glow caps.
+Each swing tree has one long, near-horizontal limb that runs straight over the rope; the rope is thick and tan,
+with a lashing round the limb, a stopper knot and a frayed tassel. Roots are kept out of the swing path, the deck
+and the grab spot. Trunks and prop pillars are solid.
+
+Budget: all banyans, decks and ropes are **one merged vertex-coloured toon mesh plus one ink-outline hull (2 draw
+calls total)**. The ropes live in that same mesh, so only their few vertices are rewritten each frame. LOD by
+quality: at low the scattered trees use fewer columns, limbs, canopy blobs and roots, with no vines, knuckles,
+glow caps or mid-limb blobs. To pay for the banyans, the low-quality forest goes from 300 to 222 instanced
+clumps. Measured at 390×844 low (SwiftShader): the walking view is 26 calls and 82.2k tris (v0.2: 26 and
+94.7k). Standing at a swing deck looking across is 31 calls and 96.0k tris, against 29 calls and 82.3k for the
+same view with the swing geometry hidden.
+
 ## Real-world scale
 
 World units are metres. The hiker is 1.7 m tall; the follow camera sits about 5 m behind and about 2 m up
@@ -114,8 +155,8 @@ sea, and exponential fog handles the distance.
 ## Query flags
 
 - `?quality=low|high`: by default it picks low on touch devices, narrow screens (≤760px) or ≤4 CPU cores, and high otherwise.
-  - low: 150×124 warped terrain grid, 300 tree clumps, 4 m river ribbon rows, no MSAA, devicePixelRatio capped at 1.5
-  - high: 280×230 warped terrain grid, 700 tree clumps, 2.5 m river ribbon rows, MSAA, devicePixelRatio capped at 2
+  - low: 150×124 warped terrain grid, 222 tree clumps + 7 low-LOD banyans, 4 m river ribbon rows, no MSAA, devicePixelRatio capped at 1.5
+  - high: 280×230 warped terrain grid, 700 tree clumps + 7 full-detail banyans, 2.5 m river ribbon rows, MSAA, devicePixelRatio capped at 2
 - `?fps=1`: shows the fps, draw-call and triangle readout at start
 - `?seed=N`: changes the terrain seed (default 1337)
 - `?reset=1`: clears saved skills and markers
@@ -129,19 +170,23 @@ sea, and exponential fog handles the distance.
 - `src/player.js`: stylized 1.7 m hiker (merged body + outline, arms, legs, scarf tail), movement, stamina, skills and climb/swim poses
 - `src/river.js`: river water ribbon shader, falls and cascades, mist billboards, splash ripples, and the depth/current query
 - `src/trail.js`: reachable trail-marker planning, cairns, lookout pennant, sparkle burst
+- `src/swing.js`: rope-swing sites, launch decks, rope mesh (knot + tassel), pendulum / projectile / landing logic, swing pose
+- `src/banyan.js`: procedural banyan generator (trunk columns, limbs, aerial and prop roots, heart-leaf vines, canopy), emitted as merge-ready parts
 - `src/noise.js`: seeded gradient noise and fbm
 - `vendor/three.module.js`, `vendor/three.core.js`: pinned Three.js 0.171.0 build (npm), plus its LICENSE
 - `test.js`: headless Chrome checks (overflow at 3 viewports, HUD, console errors, walking, joystick, climb/block,
   scale, stamina, markers, save, climbing gate, swim limit, camera collision, river wading, pool swimming,
-  current, waterfall and plunge pool, fps, renderer.info)
-- `shots.js`: QA screenshots, and `node shots.js --clip` records `shots/walk.mp4` (needs ffmpeg). `shots/before/` holds the v0 shots for comparison.
+  current, waterfall and plunge pool, rope swings (layout, banyans, prompt, grab, pendulum energy, release, far-bank
+  landing + XP, early release into the pool, pumping, touch Grab/Let go), fps, renderer.info incl. the swing view)
+- `shots.js`: QA screenshots, and `node shots.js --clip` records `shots/walk.mp4` (needs ffmpeg). `node shots.js --rope` saves
+  `shots/rope-swing-1280.png`, `shots/rope-swing-390.png` and `shots/banyan-1280.png`; `node shots.js --rope-clip` records `shots/rope-swing.mp4`. `shots/before/` holds the v0 shots for comparison.
 
 ## Tests
 
 ```bash
 python3 -m http.server 8737 &      # from this folder
 node test.js                       # needs playwright-core and Chrome
-node shots.js && node shots.js --clip
+node shots.js && node shots.js --clip && node shots.js --rope && node shots.js --rope-clip
 ```
 
 Defaults: `PLAYWRIGHT_CORE=/workspace/payrank-x-shots/node_modules/playwright-core`, `CHROME=/usr/bin/google-chrome`,

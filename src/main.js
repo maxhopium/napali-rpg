@@ -3,6 +3,7 @@ import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildT
 import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
 import { planTrail, buildMarkers } from './trail.js';
 import { buildRiver, makeWaterQuery } from './river.js';
+import { planSwings, buildSwings, Swings, SWING_XP, ROPE_L, HANG, ropeEnd } from './swing.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -54,6 +55,12 @@ player.waterAt = waterAt;
 const SPAWN = { x: valleyX(120) + 16, z: 120 };
 player.spawn(SPAWN.x, SPAWN.z);
 
+// ---------- rope swings over the river pools ----------
+const swingSites = planSwings(riverPlan, ground, waterAt);
+const swingBuilt = buildSwings(swingSites, grad, { ground, waterAt, river: riverPlan, quality }); scene.add(swingBuilt.group);
+const swings = new Swings(swingSites, swingBuilt, player, waterAt, riverPlan);
+let actionQueued = false;
+
 // ---------- trail markers + lookout ----------
 const trailPlan = planTrail(ground, SPAWN, undefined, waterAt);
 const markers = trailPlan.markers.map((mk, i) => ({ ...mk, id: mk.kind + i, done: false }));
@@ -83,6 +90,7 @@ const keys = new Set();
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'f') { toggleFps(); return; }
+  if (k === 'e') { if (!e.repeat) actionQueued = true; return; }
   keys.add(k);
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
 });
@@ -143,6 +151,10 @@ sprintBtn.addEventListener('pointerdown', (e) => { sprintTouch = true; sprintBtn
 const sprintEnd = () => { sprintTouch = false; sprintBtn.classList.remove('on'); };
 sprintBtn.addEventListener('pointerup', sprintEnd); sprintBtn.addEventListener('pointercancel', sprintEnd);
 
+// touch grab / let-go button
+const grabBtn = document.getElementById('grab'), promptEl = document.getElementById('prompt');
+grabBtn.addEventListener('pointerdown', (e) => { actionQueued = true; e.preventDefault(); e.stopPropagation(); });
+
 // ---------- HUD ----------
 const fpsEl = document.getElementById('fps');
 let fpsOn = params.get('fps') === '1';
@@ -158,6 +170,20 @@ player.onLevel = (sk, lv) => {
   showToast(sk + ' Lv ' + lv + '!' + (sk === 'Climbing' ? ' · grip ' + maxClimbDeg(lv).toFixed(0) + '°' : sk === 'Swimming' ? ' · range ' + player.swimLimit + ' m' : ''));
   saveDirty = true;
 };
+swings.onLand = (outcome, site, xp) => {
+  if (outcome === 'far') showToast('Rope swing! +' + xp + ' Climbing XP');
+  else if (outcome === 'water') showToast('Splash!');
+  else if (outcome === 'short') showToast('Just short of the bank');
+  saveDirty = true;
+};
+let lastPrompt = '';
+function updatePrompt() {
+  const on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
+  if (on === lastPrompt) return;
+  lastPrompt = on;
+  promptEl.classList.toggle('show', !!on); grabBtn.classList.toggle('show', !!on);
+  if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = on === 'grab' ? 'Grab' : 'Let go'; grabBtn.classList.toggle('on', on === 'let go'); }
+}
 const hint = document.getElementById('hint');
 setTimeout(() => { hint.style.opacity = '0'; }, 9000);
 let lastHud = '', currentT = 0;
@@ -258,7 +284,10 @@ function step(dt, draw = true) {
   const fwd = { x: Math.sin(cam.yaw), z: Math.cos(cam.yaw) };
   const right = { x: -Math.cos(cam.yaw), z: Math.sin(cam.yaw) };
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
-  player.update(dt, mv, !!inp.sprint);
+  if (actionQueued) { actionQueued = false; swings.action(); }
+  if (swings.active) swings.update(dt, mv);
+  else { player.update(dt, mv, !!inp.sprint); swings.update(dt, mv); }
+  updatePrompt();
   updateMarkers(dt);
   placeCamera(dt, false);
   trail.update(dt, time);
@@ -352,11 +381,25 @@ window.__game = {
   },
   cam,
   setVirtualInput(v) { virtual = v; },
-  teleport(x, z) { player.spawn(x, z); placeCamera(0, true); },
+  teleport(x, z) { swings.cancel(); player.spawn(x, z); placeCamera(0, true); },
   debugView(px, py, pz, tx, ty, tz) {
     camera.position.set(px, py, pz); camera.lookAt(tx, ty, tz);
     sky.position.copy(camera.position); clouds.userData.face(camera); renderer.render(scene, camera);
   },
+  // rope swings
+  swings: swingSites.map((s) => ({ id: s.id, pool: s.pool, u: s.u, deck: s.deck, grabAt: s.grabAt, vv: s.vv, anchor: { x: s.anchor.x, y: s.anchor.y, z: s.anchor.z }, theta0: s.theta0, hookTh: s.hookTh,
+    limb: { mid: { ...s.limb.mid }, to: { ...s.limb.to } }, trunk: s.trunk, ropeL: ROPE_L, hang: HANG, farEdge: s.farEdge, D: s.D })),
+  get swing() { return { mode: swings.mode, site: swings.site && swings.site.id, th: swings.th, w: swings.w, near: swings.near && swings.near.id, last: swings.last, swings: swings.swings, landed: swings.landed }; },
+  action() { actionQueued = true; },
+  ropeEnd(i) { const s = swingSites[i], e = ropeEnd(s, s.rope.th); return { x: e.x, y: e.y, z: e.z, hooked: s.rope.hooked }; },
+  get swingVel() { return { x: swings.vel.x, y: swings.vel.y, z: swings.vel.z }; },
+  get promptShown() { return promptEl.classList.contains('show') && getComputedStyle(promptEl).display !== 'none'; },
+  get promptText() { return promptEl.textContent.replace(/\s+/g, ' ').trim(); },
+  get grabShown() { return getComputedStyle(grabBtn).display !== 'none'; },
+  swingXP: SWING_XP,
+  set swingsVisible(v) { swingBuilt.group.visible = v; },
+  swingTris: swingBuilt.tris,
+  banyans: swingBuilt.banyans,
   // step the game n times; draw=false skips rendering (fast simulation for tests)
   advance(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) step(dt, draw && i === n - 1); },
 };

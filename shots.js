@@ -14,7 +14,51 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
     return { ctx, page, errs };
   };
   const walk = (page, sec, v = { f: 1, s: 0 }) => page.evaluate(([sec, v]) => { window.__game.setVirtualInput(v); window.__game.advance(1 / 30, Math.round(sec * 30)); window.__game.setVirtualInput(null); window.__game.advance(1 / 30, 8); }, [sec, v]);
-  if (!process.argv.includes('--clip')) {
+  // rope swing helpers: stand at the deck, grab, swing, let go at the sweet spot
+  const ROPE = process.argv.includes('--rope') || process.argv.includes('--rope-clip');
+  if (ROPE) {
+    const setup = (page, si, yawMode) => page.evaluate(([si, yawMode]) => { const g = window.__game, s = g.swings[si];
+      g.teleport(s.grabAt.x, s.grabAt.z);
+      const fy = Math.atan2(s.u.x, s.u.z);
+      // side view looking upstream (toward the falls) or along the swing toward the far bank
+      g.cam.yaw = yawMode === 'side' ? Math.atan2(-(-s.u.z) * Math.sign(s.u.x || 1), 0) : fy - 0.75;
+      if (yawMode === 'side') { const fx = s.u.z, fz = -s.u.x; const up = fz < 0 ? [fx, fz] : [-fx, -fz]; g.cam.yaw = Math.atan2(up[0], up[1]); }
+      g.cam.pitch = yawMode === 'side' ? 0.24 : 0.1; g.cam.dist = yawMode === 'side' ? 22 : 9;
+      g.advance(1 / 30, 20); return g.swing.near; }, [si, yawMode]);
+    if (process.argv.includes('--rope')) {
+      { const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+        const near = await setup(page, 0, 'side');
+        const st = await page.evaluate(() => { const g = window.__game; g.action(); g.advance(1 / 30, 10 + 52); return g.swing.mode + ' th=' + (g.swing.th * 57.3).toFixed(0) + ' y=' + g.pos.y.toFixed(1); });
+        await page.waitForTimeout(600); await page.screenshot({ path: 'shots/rope-swing-1280.png' }); console.log('rope-swing-1280.png near=' + near, st, errs.length, 'errors'); await ctx.close(); }
+      { const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1');
+        const near = await setup(page, 0, 'across');
+        const st = await page.evaluate(() => ({ grab: window.__game.grabShown, prompt: window.__game.promptText }));
+        await page.waitForTimeout(600); await page.screenshot({ path: 'shots/rope-swing-390.png' }); console.log('rope-swing-390.png near=' + near, JSON.stringify(st), errs.length, 'errors'); await ctx.close(); }
+      { // banyan close-up: the first swing tree from the land side, trunk, vines, roots and limb in frame
+        const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+        const st = await page.evaluate(() => { const g = window.__game, s = g.swings[0], b = g.banyans[0];
+          // stand back from the trunk on the land side, looking at it with the river behind
+          const ox = -s.u.x * 8 + s.vv.x * 9, oz = -s.u.z * 8 + s.vv.z * 9;
+          g.teleport(b.x + ox, b.z + oz); g.cam.yaw = Math.atan2(-ox, -oz) + 0.25; g.cam.pitch = 0.04; g.cam.dist = 17; g.advance(1 / 30, 25);
+          return { banyans: g.banyans.length, tris: g.swingTris, state: g.state }; });
+        await page.waitForTimeout(600); await page.screenshot({ path: 'shots/banyan-1280.png' }); console.log('banyan-1280.png', JSON.stringify(st), errs.length, 'errors'); await ctx.close(); }
+    } else {
+      fs.rmSync('shots/frames', { recursive: true, force: true }); fs.mkdirSync('shots/frames', { recursive: true });
+      const { ctx, page, errs } = await mk(1280, 720, false, '?manual=1&quality=high&reset=1');
+      await setup(page, 0, 'side');
+      const N = 165, GRAB = 12, LETGO = GRAB + 1 + 9 + 66; let log = '';
+      for (let i = 0; i < N; i++) {
+        await page.evaluate(([i, GRAB, LETGO]) => { const g = window.__game; if (i === GRAB || i === LETGO) g.action(); if (i === LETGO + 40) g.setVirtualInput({ f: 0, s: 0 }); g.advance(1 / 30, 1); }, [i, GRAB, LETGO]);
+        if (i === LETGO + 38) log = JSON.stringify(await page.evaluate(() => window.__game.swing.last));
+        await page.screenshot({ path: 'shots/frames/f' + String(i).padStart(4, '0') + '.jpg', type: 'jpeg', quality: 88 });
+      }
+      console.log('swing clip frames', N, 'last landing', log, errs.length, 'errors');
+      await ctx.close();
+      execSync('ffmpeg -y -loglevel error -framerate 30 -i shots/frames/f%04d.jpg -c:v libx264 -pix_fmt yuv420p -crf 22 -movflags +faststart shots/rope-swing.mp4');
+      fs.rmSync('shots/frames', { recursive: true, force: true });
+      console.log('rope-swing.mp4 written');
+    }
+  } else if (!process.argv.includes('--clip')) {
     { // desktop: walking down-valley toward the beach
       const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
       await page.evaluate(() => { const g = window.__game; g.teleport(g.spawn.x, g.spawn.z - 30); g.cam.yaw = 0; }); await walk(page, 3);

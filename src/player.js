@@ -102,6 +102,7 @@ export class Player {
     this.stamina = STAMINA_MAX; this.exhausted = false;
     this.shore = 0; this.currentHint = false;
     this.onLevel = null;
+    this.obstacles = []; // solid circles {x, z, r} the hiker walks around (swing trees, launch decks)
     this.water = { depth: 0, level: 0, kind: 'none' };
     // default water: the sea only. main.js swaps in the river-aware query.
     this.waterAt = (x, z) => { const g = this.ground(x, z); return g < 0 ? { depth: -g, level: 0, kind: 'sea', cur: 0, fx: 0, fz: 0, bx: 0, bz: -1 } : { depth: 0, level: g, kind: 'none', cur: 0, fx: 0, fz: 0, bx: 0, bz: 0 }; };
@@ -201,6 +202,10 @@ export class Player {
     const b = this.bounds;
     nx = Math.min(b.x1 - 6, Math.max(b.x0 + 6, nx));
     nz = Math.min(b.z1 - 6, Math.max(b.z0 + 6, nz));
+    for (const o of this.obstacles) {
+      const ox = nx - o.x, oz = nz - o.z, od = Math.hypot(ox, oz);
+      if (od < o.r && od > 1e-6) { nx = o.x + ox / od * o.r; nz = o.z + oz / od * o.r; }
+    }
     // don't step onto a wall in one frame (prevents tunnelling into cliffs)
     const nh = this.ground(nx, nz);
     const stepLen = Math.hypot(nx - p.x, nz - p.z);

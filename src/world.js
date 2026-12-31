@@ -60,7 +60,7 @@ export function makeHeightFn(seed) {
   const HW = 6, CH_DEPTH = 0.75;            // channel ~12 m wide, ~0.75 m deep (wadeable)
   const basins = [                           // Z centre, radius, depth; the first is the plunge pool
     { z: -858, r: 15, depth: 3.4, falls: true },
-    { z: -660, r: 6, depth: 1.3 },
+    { z: -660, r: 9, depth: 2.2 },           // swimming hole under the upper rope swing
     { z: -470, r: 11, depth: 2.6 },
     { z: -300, r: 6, depth: 1.2 },
     { z: -160, r: 10, depth: 2.3 },
@@ -279,7 +279,7 @@ export function makeToonGradient() {
 }
 
 export function buildTrees(ground, quality, gradientMap, river = null) {
-  const COUNT = quality === 'high' ? 700 : 300;
+  const COUNT = quality === 'high' ? 700 : 222; // low: 70 fewer clumps pays for the seven banyans (see README budget)
   const geo = new THREE.IcosahedronGeometry(1, 1);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const outMat = new THREE.MeshBasicMaterial({ color: 0x173b33, side: THREE.BackSide });

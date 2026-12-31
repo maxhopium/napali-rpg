@@ -50,3 +50,14 @@ body.touch #hint{display:none}
   font:700 14px system-ui,-apple-system,sans-serif;touch-action:none}
 #sprint.on{background:#ffd24a}
 body.touch #sprint{display:block}
+#prompt{display:none;position:fixed;left:50%;bottom:15%;transform:translateX(-50%);background:rgba(255,255,255,.92);color:#123a5c;
+  font:700 14px system-ui,-apple-system,sans-serif;padding:6px 14px 6px 8px;border-radius:999px;border:2px solid #123a5c;box-shadow:0 3px 0 #123a5c;
+  pointer-events:none;white-space:nowrap}
+#prompt.show{display:block}
+#prompt kbd{display:inline-block;min-width:22px;padding:1px 6px;border-radius:6px;background:#123a5c;color:#fff;font:800 13px system-ui,-apple-system,sans-serif;text-align:center}
+body.touch #prompt.show{display:none}
+#grab{display:none;position:fixed;right:max(22px,env(safe-area-inset-right));bottom:calc(max(40px,env(safe-area-inset-bottom)) + 100px);
+  width:84px;height:84px;border-radius:50%;border:2px solid #123a5c;background:#ffd24a;color:#123a5c;box-shadow:0 3px 0 #123a5c;
+  font:800 15px system-ui,-apple-system,sans-serif;touch-action:none}
+#grab.on{background:#fff}
+body.touch #grab.show{display:block}

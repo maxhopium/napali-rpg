@@ -1,4 +1,4 @@
-// Automated checks for the Nāpali v0.2 prototype.
+// Automated checks for the Nāpali v0.3 prototype.
 // Usage: python3 -m http.server 8737 (in this folder), then: node test.js
 // Needs playwright-core (PLAYWRIGHT_CORE env or the default path below) and Chrome.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
@@ -241,6 +241,117 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     await ctx.close();
   }
 
+
+  console.log('Rope swings: grab, swing, release, land (manual stepping, 1280x800)');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1');
+    const G = (fn, arg) => page.evaluate(fn, arg);
+    const lay = await G(() => { const g = window.__game;
+      const segDist = (p, a, b) => { const ab = [b.x - a.x, b.y - a.y, b.z - a.z], ap = [p.x - a.x, p.y - a.y, p.z - a.z];
+        const t = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2)));
+        return Math.hypot(ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t); };
+      return g.swings.map((s, i) => { const A = s.anchor, e = g.ropeEnd(i);
+        return { span: s.D + s.farEdge, limbGap: segDist({ x: A.x, y: A.y, z: A.z }, s.limb.mid, s.limb.to), deep: g.water(s.pool.x, s.pool.z).depth,
+          ropeLen: Math.hypot(e.x - A.x, e.y - A.y, e.z - A.z), L: s.ropeL, tieOff: e.y - s.deck.top, hooked: e.hooked }; }); });
+    ok(lay.length >= 2 && lay.length <= 3 && lay.every((q) => q.span >= 18 && q.deep > 0.9),
+      lay.length + ' rope swings over river pools: bank-to-bank ' + lay.map((q) => q.span.toFixed(0) + ' m').join(', ') + ', pool depth under the rope ' + lay.map((q) => q.deep.toFixed(1) + ' m').join(', '));
+    ok(lay.every((q) => q.limbGap < 0.5 && Math.abs(q.ropeLen - q.L) < 0.01 && q.hooked && q.tieOff > 0.2 && q.tieOff < 0.9),
+      'each rope is lashed under its limb (anchor ' + lay.map((q) => q.limbGap.toFixed(2)).join('/') + ' m from the limb axis), ' + lay[0].L + ' m long, resting tied off at the deck post');
+    const bn = await G(() => { const g = window.__game, b = g.banyans[0], s = g.swings[0];
+      // walk straight at the banyan trunk from 8 m out: the fused trunk is solid
+      const dx = -s.u.x, dz = -s.u.z; g.teleport(b.x + dx * 8 + s.vv.x * 2, b.z + dz * 8 + s.vv.z * 2);
+      let p = g.pos; g.cam.yaw = Math.atan2(b.x - p.x, b.z - p.z); g.setVirtualInput({ f: 1, s: 0 }); let minD = 99;
+      for (let i = 0; i < 240; i++) { g.advance(1 / 30, 1, false); p = g.pos; minD = Math.min(minD, Math.hypot(p.x - b.x, p.z - b.z)); }
+      g.setVirtualInput(null);
+      return { n: g.banyans.length, heroes: g.banyans.filter((q) => q.hero).length, minD, tris: g.swingTris }; });
+    ok(bn.n === 7 && bn.heroes === 3 && bn.minD >= 2.2, 'banyans: ' + bn.heroes + ' rope-swing banyans + ' + (bn.n - bn.heroes) + ' scattered in the valley, all in one merged mesh + outline (' + bn.tris + ' tris at this quality); walking into the trunk stops ' + bn.minD.toFixed(1) + ' m from its centre');
+    const pr = await G(() => { const g = window.__game, s = g.swings[0];
+      g.teleport(s.pool.x - s.u.x * 40, s.pool.z - s.u.z * 40); g.advance(1 / 30, 3);
+      const far = { prompt: g.promptShown, near: g.swing.near };
+      g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 3);
+      return { far, near: g.swing.near, prompt: g.promptShown, text: g.promptText, grab: g.grabShown }; });
+    ok(!pr.far.prompt && pr.near === 'swing0' && pr.prompt && pr.text === 'E to grab' && !pr.grab,
+      'grab prompt: hidden 40 m away, shows "' + pr.text + '" at the launch deck (desktop: no touch button)');
+    const gr = await G(() => { const g = window.__game, s = g.swings[0];
+      g.action(); g.advance(1 / 30, 1, false); const mount = g.swing.mode;
+      g.advance(1 / 30, 10, false);
+      const p = g.pos, A = s.anchor, e = g.ropeEnd(0);
+      const hands = Math.hypot(e.x - A.x, e.y - A.y, e.z - A.z), feetToHands = Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z);
+      // the hands hang on the rope circle and the feet sit straight down the rope line from them
+      const rx = (e.x - A.x) / hands, ry = (e.y - A.y) / hands, rz = (e.z - A.z) / hands;
+      const along = ((p.x - A.x) * rx + (p.y - A.y) * ry + (p.z - A.z) * rz);
+      return { mount, mode: g.swing.mode, state: g.state, hands, feetToHands, along, L: s.ropeL, hang: s.hang, text: g.promptText, th: g.swing.th }; });
+    ok(gr.mount === 'mount' && gr.mode === 'swing' && gr.state === 'Swinging' && Math.abs(gr.hands - gr.L) < 0.01 && Math.abs(gr.feetToHands - gr.hang) < 0.01 && Math.abs(gr.along - gr.L - gr.hang) < 0.01 && gr.text === 'E to let go',
+      'grab: hiker hops onto the rope and hangs from its end (hands ' + gr.hands.toFixed(2) + ' m from the limb, feet ' + gr.feetToHands.toFixed(2) + ' m below the hands on the rope line), state ' + gr.state + ', prompt "' + gr.text + '"');
+    // a real pendulum: energy is conserved (minus a little air drag), so speed at the bottom matches the drop from the launch angle
+    const pe = await G(() => { const g = window.__game, s = g.swings[0], L = s.ropeL;
+      const th0 = g.swing.th, w0 = g.swing.w; let ths = [], minAbs = 9, wBottom = 0, peak = -9, tPeak = 0, t = 0, crossed = 0, tCross = [];
+      let prev = th0;
+      for (let i = 0; i < 660; i++) { g.advance(1 / 60, 1, false); t += 1 / 60; const th = g.swing.th;
+        if (Math.abs(th) < minAbs) { minAbs = Math.abs(th); wBottom = Math.abs(g.swing.w); }
+        if ((prev < 0) !== (th < 0)) tCross.push(t); prev = th; if (th > peak) { peak = th; tPeak = t; } }
+      const vPred = Math.sqrt((L * w0) ** 2 + 2 * 9.8 * L * (1 - Math.cos(th0)));
+      const mode = g.swing.mode; g.action(); let q = 0; while (g.swing.mode !== 'none' && q < 900) { g.advance(1 / 60, 1, false); q++; }
+      return { th0: th0 * 57.3, peak: peak * 57.3, vBottom: wBottom * L, vPred, period: tCross.length > 1 ? 2 * (tCross[1] - tCross[0]) : 0, mode }; });
+    ok(pe.mode === 'swing' && Math.abs(pe.vBottom - pe.vPred) / pe.vPred < 0.06 && pe.peak > 40 && pe.period > 5 && pe.period < 8.5,
+      'pendulum arc (g = 9.8, light air drag): from ' + pe.th0.toFixed(0) + '° the hands reach ' + pe.vBottom.toFixed(2) + ' m/s at the bottom (energy predicts ' + pe.vPred.toFixed(2) + '), swing up to ' + pe.peak.toFixed(0) + '°, period ' + pe.period.toFixed(2) + ' s');
+    // let go on the way up toward the far bank -> projectile -> land on the far bank, +Climbing XP
+    const swingTo = (si, when) => G(([si, when]) => { const g = window.__game, s = g.swings[si];
+      g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 300, false); g.advance(1 / 30, 2, false);
+      const xp0 = g.skills.Climbing.xp + 40 * (g.skills.Climbing.lv - 1) * g.skills.Climbing.lv / 2;
+      g.action(); g.advance(1 / 30, 12, false);
+      let n = 0; while (n < 400 && !(when === 'bottom' ? Math.abs(g.swing.th) < 0.05 : (g.swing.w > 0 && g.swing.th > 0.5))) { g.advance(1 / 120, 1, false); n++; }
+      const thR = g.swing.th, before = g.pos; g.action(); g.advance(1 / 120, 1, false);
+      const mode = g.swing.mode, v = g.swingVel, after = g.pos, airState = g.state;
+      let k = 0; while (g.swing.mode !== 'none' && k < 600) { g.advance(1 / 60, 1, false); k++; }
+      const landed = g.swing.last, landState = g.state; g.advance(1 / 30, 15, false);
+      const xp1 = g.skills.Climbing.xp + 40 * (g.skills.Climbing.lv - 1) * g.skills.Climbing.lv / 2;
+      return { thR: thR * 57.3, mode, airState, v, jump: Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z), landed, landState, stateAfter: g.state, xp: xp1 - xp0,
+        depth: g.hikerWater.depth, flight: k / 60, toast: document.getElementById('toast').textContent, swimXp: g.skills.Swimming.xp }; }, [si, when]);
+    const far = [];
+    for (let si = 0; si < lay.length; si++) far.push(await swingTo(si, 'late'));
+    const f0 = far[0];
+    ok(f0.mode === 'air' && f0.airState === 'Airborne' && Math.hypot(f0.v.x, f0.v.z) > 2 && f0.jump < 0.2,
+      'release: letting go at ' + f0.thR.toFixed(0) + '° launches the hiker as a projectile (' + Math.hypot(f0.v.x, f0.v.z).toFixed(1) + ' m/s across, ' + f0.v.y.toFixed(1) + ' m/s up), no position jump');
+    ok(far.every((q) => q.landed && q.landed.outcome === 'far' && q.xp === 12 && q.depth < 0.15 && q.landState !== 'Swimming'),
+      'landing: every swing (' + far.length + ') clears the pool and lands on the far bank ' + far.map((q) => q.landed ? q.landed.off.toFixed(1) + ' m out' : '-').join(', ') + ' after ' + far.map((q) => q.flight.toFixed(2) + ' s').join('/') + ' of flight, +' + f0.xp + ' Climbing XP each, toast "' + f0.toast + '"');
+    const early = await swingTo(0, 'bottom');
+    ok(early.landed && early.landed.outcome === 'water' && early.landState === 'Swimming' && early.stateAfter === 'Swimming' && early.depth > 0.9 && early.xp === 0,
+      'early release at the bottom of the arc drops into the ' + early.depth.toFixed(1) + ' m pool: outcome ' + (early.landed && early.landed.outcome) + ', state ' + early.stateAfter + ' (normal swim takes over), no swing XP');
+    const pu = await G(() => { const g = window.__game, s = g.swings[0];
+      const run = (pump) => { g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 300, false); g.advance(1 / 30, 2, false); g.action(); g.advance(1 / 30, 12, false);
+        const fx = Math.sin(g.cam.yaw), fz = Math.cos(g.cam.yaw), along = fx * s.u.x + fz * s.u.z; let peak = 0;
+        for (let i = 0; i < 360; i++) { if (pump) { const dir = Math.sign(g.swing.w) || 1; g.setVirtualInput({ f: dir * Math.sign(along || 1), s: 0 }); } g.advance(1 / 60, 1, false); if (i > 200) peak = Math.max(peak, Math.abs(g.swing.th)); }
+        g.setVirtualInput(null); g.action(); let k = 0; while (g.swing.mode !== 'none' && k < 900) { g.advance(1 / 60, 1, false); k++; } return peak * 57.3; };
+      g.cam.yaw = Math.atan2(s.u.x, s.u.z); return { still: run(false), pumped: run(true) }; });
+    ok(pu.pumped > pu.still + 3, 'pumping with forward/back builds the arc: ' + pu.still.toFixed(0) + '° -> ' + pu.pumped.toFixed(0) + '° peak after 3 s');
+    ok(log.length === 0, '0 console errors in the rope swing checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    console.log('Rope swing touch layout (390x844)');
+    const { ctx, page, log } = await open(browser, 390, 844, '?manual=1&reset=1', true);
+    const tl = await page.evaluate(() => { const g = window.__game, s = g.swings[0];
+      g.teleport(s.grabAt.x, s.grabAt.z); g.advance(1 / 30, 3);
+      const R = (id) => document.getElementById(id).getBoundingClientRect();
+      const a = R('grab'), j = R('joy'), sp = R('sprint');
+      const hit = (p, q) => !(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top);
+      return { grab: g.grabShown, prompt: g.promptShown, label: document.getElementById('grab').textContent, overlapJoy: hit(a, j), overlapSprint: hit(a, sp), inside: a.left >= 0 && a.right <= innerWidth && a.top >= 0 && a.bottom <= innerHeight, size: Math.round(a.width), sw: document.documentElement.scrollWidth, iw: innerWidth }; });
+    ok(tl.grab && !tl.prompt && tl.label === 'Grab' && !tl.overlapJoy && !tl.overlapSprint && tl.inside && tl.size >= 64 && tl.sw <= tl.iw,
+      'touch: "' + tl.label + '" button (' + tl.size + ' px) shown at the deck, clear of the joystick and sprint button, inside the viewport, no overflow (' + tl.sw + ' <= ' + tl.iw + ')');
+    // tap Grab, then tap again to let go, with a real touch
+    const box = await page.locator('#grab').boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.evaluate(() => window.__game.advance(1 / 30, 30, false));
+    const t1 = await page.evaluate(() => ({ mode: window.__game.swing.mode, label: document.getElementById('grab').textContent }));
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.evaluate(() => window.__game.advance(1 / 30, 1, false));
+    const t2 = await page.evaluate(() => window.__game.swing.mode);
+    ok(t1.mode === 'swing' && t1.label === 'Let go' && t2 === 'air', 'touch: tap Grab -> swinging (button now "' + t1.label + '"), tap again -> let go (' + t2 + ')');
+    ok(log.length === 0, '0 console errors in the touch rope checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+
   console.log('Performance (headless Chrome, SwiftShader software WebGL)');
   for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low'], [1280, 800, false, '']]) {
     const { ctx, page } = await open(browser, w, h, q, mobile);
@@ -251,7 +362,17 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const inf = await info(page);
     const dpr = await page.evaluate(() => [devicePixelRatio, window.__game && document.getElementById('c').width + 'x' + document.getElementById('c').height]);
     console.log('  ' + w + 'x' + h + ' quality=' + inf.quality + ' dpr=' + dpr[0] + ' canvas=' + dpr[1] + ': ' + f.fps.toFixed(1) + ' fps avg over 5 s (' + f.frames + ' frames), ' + inf.calls + ' draw calls, ' + inf.triangles + ' triangles');
-    if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 97000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 97k (v0.1: 24 calls, 93.7k)');
+    if (inf.quality === 'low' || w === 1280) {
+      // worst case for the new geometry: standing at the first swing deck looking across the pool
+      await page.evaluate(() => { const g = window.__game, s = g.swings[0]; g.teleport(s.grabAt.x, s.grabAt.z); g.cam.yaw = Math.atan2(s.u.x, s.u.z) + 0.55; g.cam.pitch = 0.3; });
+      await page.waitForTimeout(800);
+      const f2 = await avgFps(page, 3000), in2 = await info(page), st = await page.evaluate(() => window.__game.swingTris);
+      await page.evaluate(() => { window.__game.swingsVisible = false; }); await page.waitForTimeout(400);
+      const in3 = await info(page); await page.evaluate(() => { window.__game.swingsVisible = true; });
+      console.log('  ' + w + 'x' + h + ' at the rope swing: ' + f2.fps.toFixed(1) + ' fps avg over 3 s, ' + in2.calls + ' draw calls, ' + in2.triangles + ' triangles (same view with the swing hidden: ' + in3.calls + ' calls, ' + in3.triangles + ' tris; swing trees + decks + ropes ' + st + ' tris incl. outline)');
+      if (inf.quality === 'low') ok(in2.calls - in3.calls <= 2 && in2.triangles <= 97000, 'phone budget at the rope swing: +' + (in2.calls - in3.calls) + ' draw calls (one merged swing mesh + its ink outline), ' + in2.triangles + ' tris <= 97k');
+    }
+    if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 97000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 97k (v0.2: 26 calls, 94.7k)');
     else ok(inf.calls < 100 && inf.triangles < 300000, 'renderer.info under budget (<100 calls, <300k tris)');
     await ctx.close();
   }
