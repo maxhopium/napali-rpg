@@ -200,7 +200,8 @@ sea, and exponential fog handles the distance.
 
 - `index.html`, `style.css`: page, HUD (stamina, skills, toast, current hint, lookout teaser), joystick and sprint button
 - `src/main.js`: renderer, input, collision-aware follow camera, HUD, save/load, loop, test hooks (`window.__game`)
-- `src/world.js`: metric height field, warped terrain grid, terrain cel shader, instanced tree clumps, sky gradient, anime clouds, sea shader
+- `src/world.js`: metric height field, warped terrain grid, terrain cel shader, instanced tree clumps (procedural mode), sky gradient, anime clouds, sea shader
+- `src/jungle.js`: v0.8 dense jungle: lidar-habitat placement, 45 plant types in 6 instanced draws, view-cone culling and impostors, mango and java plum pickups, beach shells, seabirds
 - `src/player.js`: movement, stamina, skills and the base climb/swim/wade poses (the v0.2–v0.5 capsule hiker builder was removed in v0.6)
 - `src/hero.js`: the v0.6 hero (skinned mesh + ink hull) and his procedural animation layer
 - `src/dog.js`: the dog sidekick and the instanced roosters
@@ -317,6 +318,26 @@ To pay for them on phones the low-quality tree count went from 222 to 185 (proce
 
 `node shots.js --hero stills|turntable|anims|dog` saves `shots/hero-1280.png`, `shots/hero-390.png`,
 `shots/hero-turntable.mp4`, `shots/hero-anims.mp4` and `shots/dog-follow.mp4`.
+
+## v0.8: dense jungle
+
+The valley floor is now jungle. `src/jungle.js` replaces the old forest clumps on the real valley. It plants about 12.7k trees, 5.8k rosettes and 18k tufts, all placed from the lidar ground's elevation and slope. Planting is dense on the floor and gentle slopes and sparse on cliffs: 71% of sample points are planted under 15°, 65% at 15–25°, 31% at 25–40° and 9% above 40°.
+
+- **45 plant types** in 6 habitats: beach, stream bank, valley floor, wet slope, dry ridge (above 170 m) and cliff (above 42°). Java plum is the most common tree on the floor, and mangoes are everywhere. Kukui is pale silver-green; guava, strawberry guava and mountain apple grow on the floor. Lama has dark trunks, glossy leaves and orange-red fruit. Koa (broad and flat) and ʻōhiʻa lehua (red pom-pom blossoms) grow on the ridges. Hāpuʻu tree ferns and uluhe fern thickets cover the wet slopes, and kī stands in clusters. Bamboo, hau, māmaki, banana, kalo and gingers line the stream. Pili grass grows on the dry ridges. Sisal, the giant century plant, has a few blooming candelabra stalks and a few dried ones. Hala, niu, naupaka, ʻilima, ʻākulikuli and pōhuehue grow at the beach, and there are more besides. Each instance varies in scale, hue and silhouette. The full list with sources is in `docs/plants.md`.
+- **Food:** walk under a ripe mango (orange fruit clusters) for +22 stamina. The tree then goes green for 2 minutes. Fallen java plums under the purple-stained trees are a +6 snack.
+- **Beach shells:** cowries, cones, puka, small conchs and rare sunrise shells sit at the wet line and the drift line. Walk over one to add it to a session tally.
+- **Seabirds:** koaʻe kea (white, with long tail streamers) and ʻiwa (black frigatebirds) circle the cliffs.
+- **Clear corridor:** trunks stay at least 4.6 m from the trail centreline and tufts at least 2.2 m, and no low crown hangs over the tread. Stream crossings, pools, swing sites and activities are kept clear. Plants have no collision, so the hero and dog never get stuck, and the camera cutaway hides any plant between the camera and the hero.
+- **Cost:** 6 draw calls in total, one per archetype: trees, rosettes, tufts, far octahedron impostors, ground bits and birds. Every refresh (moving 3 m, turning, or once a second) picks the nearest plants in the view cone on the CPU. On phones (low), the jungle shares an 18.5k-triangle budget, which is what the old clumps cost, and impostors get whatever is left. High allows 60k.
+
+| 390 low (calls/tris) | beach | trail middle | falls |
+|---|---|---|---|
+| v0.7.2 | 25 / 92,826 | 25 / 96,890 | 21 / 83,770 |
+| v0.8 | 29 / 92,102 | 29 / 95,977 | 24 / 66,913 |
+
+Plant and animal lists with sources: `docs/plants.md` (the 478-taxon Hono O Nā Pali NAR checklist plus coast and trail plants) and `docs/fauna.md` (animals are not built yet; the seabirds and shells are previews).
+
+Receipts: `shots/jungle-before-*.png` and `shots/jungle-after-*.png` (beach, trail middle, mango grove, valley look-up; 390 and 1280), `shots/jungle-compare-*.png`, `shots/jungle-species-1280.png` and `shots/jungle.mp4`. Render them with `node shots-jungle.js before|after|compare|species|clip`.
 
 ## v0.7.1: loop fixes
 

@@ -668,6 +668,43 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(log.length === 0, tag + ': 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
+  console.log('v0.8 dense jungle (390 low, real valley)');
+  {
+    const { ctx, page, log } = await open(browser, 390, 844, '?quality=low&terrain=dem', true);
+    await page.waitForTimeout(1200);
+    const J = await page.evaluate(() => { const g = window.__game, J = g.jungle, s = J.stats(), d = g.dem;
+      const wrong = []; for (const [k, hs] of Object.entries(s.byHab)) for (const [h, n] of Object.entries(hs)) if (n && !(J.home[k] || []).includes(h)) wrong.push(k + '@' + h + ' ' + n);
+      const missing = J.species.filter((k) => !(s.counts[k] > 0));
+      const big = J.species.filter((k) => ['bamboo'].includes(k) || !['pili', 'uluhe', 'awapuhi', 'kahili', 'heliconia', 'akulikuli', 'pohuehue', 'lilikoi', 'ground'].includes(k));
+      const floor = big.map((k) => [k, s.byHab[k].floor]).sort((a, b) => b[1] - a[1]);
+      const bam = J.where('bamboo', 2000), bamFar = bam.filter((p) => J.streamD(p.x, p.z) > 25).length;
+      const hi = (k) => { const ps = J.where(k, 3000); return { n: ps.length, bad: ps.filter((p) => !(p.y > s.hDry || J.slopeAt(p.x, p.z) > 42)).length }; };
+      const tr = []; for (let k = 0; k < d.trailN; k += 6) { const p = d.trailPoint(k); tr.push(d.groundAt(p.x, p.z)); }
+      const gr = J.grove, groveM = J.where('mango', 5000).filter((p) => Math.hypot(p.x - gr.x, p.z - gr.z) < 15).length;
+      return { s, wrong, missing, floor: floor.slice(0, 4), bam: bam.length, bamFar, pili: hi('pili'), sisal: hi('sisal'), cor: J.corridor(), groveM, trailMax: Math.max(...tr) }; });
+    const s = J.s;
+    ok(J.cor.trunk >= 4.6 && J.cor.tuft >= 2.2 && J.cor.lowOverhang === 0, 'trail corridor clear: nearest trunk ' + J.cor.trunk.toFixed(1) + ' m from the centreline (>= 4.6), nearest tuft ' + J.cor.tuft.toFixed(1) + ' m (>= 2.2), ' + J.cor.lowOverhang + ' low crowns over the tread');
+    ok(J.missing.length === 0 && J.wrong.length === 0, 'every one of ' + Object.keys(s.counts).length + ' plant types spawns, and only in its habitat' + (J.missing.length ? ' missing: ' + J.missing.join(',') : '') + (J.wrong.length ? ' wrong: ' + J.wrong.join(', ') : ''));
+    ok(J.floor[0][0] === 'javaplum' && s.counts.mango >= 300, 'java plum is the most common tree on the valley floor (' + J.floor.map((f) => f[0] + ' ' + f[1]).join(', ') + '); mangoes stay plentiful (' + s.counts.mango + ')');
+    ok(J.bam >= 40 && J.bamFar === 0, 'bamboo grows along the stream: ' + J.bam + ' clumps, ' + J.bamFar + ' more than 25 m from water');
+    ok(J.pili.n >= 200 && J.pili.bad === 0 && J.sisal.n >= 50 && J.sisal.bad === 0, 'pili grass (' + J.pili.n + ') and sisal (' + J.sisal.n + ') only on high dry ground (> ' + s.hDry + ' m) or cliffs (> 42°)');
+    const b = s.bands; ok(b[0].ratio >= 0.5 && b[0].ratio > b[2].ratio && b[2].ratio > b[3].ratio && b[3].ratio <= 0.15, 'density follows slope: ' + b.map((x) => x.band + '° ' + Math.round(x.ratio * 100) + '%').join(', ') + ' of lidar sample points planted');
+    ok(s.shells.total >= 100 && (s.shells.kinds.sunrise || 0) > 0 && s.shells.kinds.sunrise < s.shells.total * 0.05 && s.birds.includes('koae') && s.birds.includes('iwa'), 'beach shells at the wet + drift lines (' + s.shells.total + ': ' + Object.entries(s.shells.kinds).map(([k, n]) => k + ' ' + n).join(', ') + '); seabirds koaʻe kea + ʻiwa x' + s.birds.length + ' in one draw');
+    const pk = await page.evaluate(async () => { const g = window.__game, J = g.jungle, out = {};
+      const near = (list, p) => list.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+      const m = near(J.ripeMangoes(), J.grove); g.stamina = 40; g.teleport(m.x + 0.8, m.z); g.advance(1 / 30, 12, false);
+      out.mango = { st: g.stamina, picked: J.stats().picked.mango, stillRipe: J.ripeMangoes().some((q) => q.x === m.x && q.z === m.z) };
+      const f = near(J.fallenPlums(), g.pos); g.stamina = 40; g.teleport(f.x, f.z); g.advance(1 / 30, 12, false);
+      out.plum = { st: g.stamina, picked: J.stats().picked.javaplum }; return out; });
+    ok(J.groveM >= 5 && pk.mango.picked === 1 && pk.mango.st > 55 && !pk.mango.stillRipe, 'mango grove (' + J.groveM + ' trees by the trail at 30%); walking under a ripe mango picks it: stamina 40 -> ' + pk.mango.st.toFixed(0) + ', the tree turns unripe');
+    ok(pk.plum.picked >= 1 && pk.plum.st > 42, 'fallen java plum is a small snack: stamina 40 -> ' + pk.plum.st.toFixed(0));
+    const gb = await page.evaluate(async () => { const g = window.__game, J = g.jungle, d = g.dem, N = d.trailN; const k = Math.round(N * 0.3), c = d.trailPoint(k), A = J.grove;
+      const ex = c.x + (A.x - c.x) * 0.35, ez = c.z + (A.z - c.z) * 0.35; g.teleport(ex, ez); g.cam.yaw = Math.atan2(A.x - ex, A.z - ez); g.cam.pitch = 0.02; g.cam.dist = 6; g.advance(1 / 30, 4, true);
+      await new Promise((r) => setTimeout(r, 600)); g.advance(1 / 30, 1, true); const st = J.stats(); return { calls: g.stats.calls, tris: g.stats.triangles, jt: Object.values(st.tris).reduce((a, b) => a + b, 0), bud: st.triBudget }; });
+    ok(gb.calls <= 31 && gb.tris <= 97000 && gb.jt <= gb.bud, 'phone budget in the mango grove: ' + gb.calls + ' calls, ' + gb.tris + ' tris (jungle ' + gb.jt + ' of its ' + gb.bud + ' share)');
+    ok(log.length === 0, 'jungle run: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
   console.log('Real valley performance (headless Chrome, SwiftShader software WebGL)');
   for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low&terrain=dem'], [1280, 800, false, '?quality=high&terrain=dem']]) {
     const { ctx, page, log } = await open(browser, w, h, q, mobile);

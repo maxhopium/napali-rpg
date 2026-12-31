@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildJungle } from './jungle.js';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildHero, HeroAnim } from './hero.js';
@@ -63,15 +64,11 @@ const ground = terrain.ground;
 const grad = makeToonGradient();
 const waterAt = DEM ? demW.waterAt : makeWaterQuery(riverPlan, ground);
 const acts = DEM ? planActivities(demW) : null;
-let trees;
+let trees, jungle = null;
 if (DEM) {
-  // forest clumps: denser near the trail, kept off the trail, the stream, the beach and the activity spots
-  const tr = demW.trail, ext = demW.extent;
-  trees = buildTrees(ground, quality, grad, null, {
-    maxH: 1300, count: quality === 'high' ? 400 : 118,
-    samplePoint: (rnd) => { if (rnd() < 0.7) { const k = Math.floor(rnd() * tr.TX.length), a = rnd() * 6.283, r = 8 + rnd() * 170; return [tr.TX[k] + Math.cos(a) * r, tr.TZ[k] + Math.sin(a) * r]; } return [rnd() * ext, rnd() * ext]; },
-    avoid: (x, z) => !!demW.stream.nearest(x, z, 11) || !!tr.nearest(x, z, 6) || acts.list.some((a) => Math.abs(a.x - x) < 9 && Math.abs(a.z - z) < 9) || demW.pools.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 18),
-  });
+  // v0.8 dense jungle: lidar slope + elevation habitats, instanced and culled (src/jungle.js); replaces the old forest clumps
+  jungle = buildJungle({ demW, ground, waterAt, quality, grad, acts: acts.list });
+  trees = jungle.group;
 } else trees = buildTrees(ground, quality, grad, riverPlan);
 scene.add(trees);
 let river;
@@ -532,6 +529,7 @@ function step(dt, draw = true) {
   river.update(time, { inWater: pw.depth > 0.15, level: pw.level, x: player.pos.x, z: player.pos.z, speed: player.speed });
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
+  if (jungle) for (const pk of jungle.update(dt, time, player.pos, camera)) junglePick(pk);
   clouds.userData.face(camera);
   sea.material.uniforms.uTime.value = time;
   terrain.mesh.material.uniforms.uTime.value = time;
@@ -606,6 +604,13 @@ function demHooks() {
   };
 }
 
+// v0.8: ripe mangoes (walk under the tree) and fallen java plums are food; shells go to a tally
+function junglePick(pk) {
+  if (pk.food) { player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food); if (player.stamina > 0) player.exhausted = false; }
+  const p = jungle.stats().picked;
+  showToast(pk.kind === 'mango' ? 'Ripe mango! +' + pk.food + ' stamina' : pk.kind === 'javaplum' ? 'Java plum snack +' + pk.food + ' stamina' : 'Seashell! ' + p.shells + ' in your tally');
+}
+
 // hooks for the automated tests and clip capture
 window.__game = {
   quality,
@@ -637,6 +642,9 @@ window.__game = {
   level(z) { return riverPlan.level(z); },
   terrainMode: DEM ? 'dem' : 'procedural',
   dem: DEM ? demHooks() : null,
+  jungle,
+  get scene() { return scene; },
+  get camera() { return camera; },
   reachable(x, z) { return trailPlan.isReachable(x, z); },
   get splashVisible() { return river.meshes.splash.visible; },
   // standing height of the hiker's body (outline hulls excluded)
