@@ -16,39 +16,54 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
   const walk = (page, sec, v = { f: 1, s: 0 }) => page.evaluate(([sec, v]) => { window.__game.setVirtualInput(v); window.__game.advance(1 / 30, Math.round(sec * 30)); window.__game.setVirtualInput(null); window.__game.advance(1 / 30, 8); }, [sec, v]);
   if (!process.argv.includes('--clip')) {
     { // desktop: walking down-valley toward the beach
-      const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high');
-      await page.evaluate(() => window.__game.teleport(9, -14)); await walk(page, 2.5);
-      await page.screenshot({ path: 'shots/desktop-1280.png' }); console.log('desktop-1280.png', errs.length, 'errors'); await ctx.close();
+      const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+      await page.evaluate(() => { const g = window.__game; g.teleport(g.spawn.x, g.spawn.z - 30); g.cam.yaw = 0; }); await walk(page, 3);
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/desktop-1280.png' }); console.log('desktop-1280.png', errs.length, 'errors'); await ctx.close();
     }
-    { // mobile: default auto quality (low), joystick visible
-      const { ctx, page, errs } = await mk(390, 844, true, '?manual=1');
-      await page.evaluate(() => { window.__game.teleport(9, -10); window.__game.cam.dist = 10; }); await walk(page, 2);
-      await page.screenshot({ path: 'shots/mobile-390.png' }); console.log('mobile-390.png', errs.length, 'errors'); await ctx.close();
+    { // mobile: default auto quality (low), joystick + sprint visible, stamina part-used after a sprint
+      const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1');
+      await page.evaluate(() => { const g = window.__game; g.teleport(g.spawn.x, g.spawn.z); g.cam.yaw = 0; });
+      await walk(page, 2.5, { f: 1, s: 0, sprint: true });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/mobile-390.png' }); console.log('mobile-390.png', errs.length, 'errors'); await ctx.close();
     }
-    { // mobile: climbing the east valley wall, looking back toward the sea
-      const { ctx, page, errs } = await mk(390, 844, true, '?manual=1');
+    { // mobile: climbing the east valley wall near the coast, looking back toward the sea
+      const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1');
       const st = await page.evaluate(() => {
-        // high on the sunlit east wall near the coast, looking out over the valley mouth, beach and sea
-        const g = window.__game.ground, z = 22;
-        let x = 0; while (x < 85 && g(x, z) < 12) x += 0.5;
-        window.__game.teleport(x, z); window.__game.cam.yaw = 0.05; window.__game.cam.pitch = 0.16; window.__game.cam.dist = 12;
-        const f = 0.05, s = -1; // camera-relative: push toward +x (up the wall)
-        window.__game.setVirtualInput({ f, s }); window.__game.advance(1 / 30, 30);
-        return window.__game.state;
+        const g = window.__game, z = 110;
+        const sl = (x) => Math.atan(Math.abs(g.ground(x + 0.8, z) - g.ground(x - 0.8, z)) / 1.6) * 180 / Math.PI;
+        let x = g.valleyX(z) + 10; while (x < 400 && !(g.ground(x, z) > 25 && sl(x) > 36 && sl(x) < 54)) x += 0.5;
+        g.teleport(x, z); g.cam.yaw = 0.35; g.cam.pitch = 0.12; g.cam.dist = 6;
+        g.setVirtualInput({ f: 0.05, s: -1 }); g.advance(1 / 30, 45);
+        return g.state + ' at x=' + x.toFixed(1) + ' h=' + g.pos.y.toFixed(0) + 'm';
       });
-      await page.screenshot({ path: 'shots/mobile-390-climb.png' });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/mobile-390-climb.png' });
       await page.evaluate(() => window.__game.setVirtualInput(null));
       console.log('mobile-390-climb.png state=' + st, errs.length, 'errors'); await ctx.close();
     }
+    { // desktop: the ridge-top lookout with the Kalalau teaser
+      const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+      const info = await page.evaluate(() => {
+        const g = window.__game, m = g.markers.find((q) => q.kind === 'lookout');
+        g.teleport(m.x + 2, m.z);
+        // face the direction with the biggest drop ahead and open air behind the camera
+        let best = 0, bestScore = -1e9; const p = g.pos;
+        for (let a = 0; a < 32; a++) { const y = a / 32 * Math.PI * 2, fx = Math.sin(y), fz = Math.cos(y);
+          const behind = g.ground(p.x - fx * 9, p.z - fz * 9), drop = p.y - g.ground(p.x + fx * 150, p.z + fz * 150);
+          const score = drop - Math.max(0, behind - p.y + 1) * 40; if (score > bestScore) { bestScore = score; best = y; } }
+        g.cam.yaw = best; g.cam.pitch = 0.16; g.cam.dist = 9; g.advance(1 / 30, 20);
+        return { at: [Math.round(m.x), Math.round(m.z)], h: Math.round(g.pos.y), teaser: g.teaserShown };
+      });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/lookout-1280.png' }); console.log('lookout-1280.png', JSON.stringify(info), errs.length, 'errors'); await ctx.close();
+    }
     { // bonus: aerial vista of the pali coast (debug camera, same build)
       const { ctx, page, errs } = await mk(1280, 720, false, '?manual=1&quality=high');
-      await page.evaluate(() => window.__game.debugView(200, 60, 160, 0, 40, -60));
-      await page.screenshot({ path: 'shots/vista-1280.png' }); console.log('vista-1280.png', errs.length, 'errors'); await ctx.close();
+      await page.evaluate(() => window.__game.debugView(1000, 300, 800, 0, 200, -300));
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/vista-1280.png' }); console.log('vista-1280.png', errs.length, 'errors'); await ctx.close();
     }
   } else {
     fs.rmSync('shots/frames', { recursive: true, force: true }); fs.mkdirSync('shots/frames', { recursive: true });
     const { ctx, page } = await mk(1280, 720, false, '?manual=1&quality=high');
-    await page.evaluate(() => { window.__game.teleport(9, 4); window.__game.cam.pitch = 0.26; window.__game.advance(1 / 30, 10); window.__game.setVirtualInput({ f: 1, s: 0.08 }); });
+    await page.evaluate(() => { const g = window.__game; g.teleport(g.spawn.x, g.spawn.z - 30); g.cam.yaw = 0; window.__game.advance(1 / 30, 10); g.setVirtualInput({ f: 1, s: 0.08 }); });
     const N = 210, t0 = Date.now();
     for (let i = 0; i < N; i++) {
       await page.evaluate(() => window.__game.advance(1 / 30, 1));

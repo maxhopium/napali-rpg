@@ -12,13 +12,23 @@
 <canvas id="c" aria-label="Nāpali valley game view"></canvas>
 <div id="hud">
   <div id="badge"><span class="mark">◆</span> Nāpali · Hanakāpīʻai Valley</div>
-  <div id="skill"><span id="skillName">Hiking Lv 1</span> <span id="state">Walking</span>
-    <div id="xpbar"><div id="xpfill"></div></div></div>
+  <div id="panel">
+    <div id="stamina"><span class="lbl">Stamina</span><div class="bar"><div id="stamfill"></div></div></div>
+    <div id="skills">
+      <div class="sk active" data-sk="Hiking"><span class="nm">Hike</span><span class="lv">Lv 1</span><div class="bar"><div class="fill"></div></div></div>
+      <div class="sk" data-sk="Climbing"><span class="nm">Climb</span><span class="lv">Lv 1</span><div class="bar"><div class="fill"></div></div></div>
+      <div class="sk" data-sk="Swimming"><span class="nm">Swim</span><span class="lv">Lv 1</span><div class="bar"><div class="fill"></div></div></div>
+    </div>
+    <div id="state">Idle</div>
+  </div>
 </div>
 <div id="fps" hidden></div>
 <div id="toast" hidden></div>
+<div id="current">The current is too strong. Turning back…</div>
+<div id="teaser"><b>Kalalau Valley</b> — locked (Hiking Lv 3)</div>
 <div id="hint">WASD / arrows move · Shift sprint · drag to look · F fps</div>
 <div id="joy" hidden><div id="knob"></div></div>
+<button id="sprint" type="button" aria-label="Sprint (hold)">Sprint</button>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

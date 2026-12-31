@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient } from './world.js';
-import { buildCharacter, Player } from './player.js';
+import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
+import { planTrail, buildMarkers } from './trail.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -9,6 +10,8 @@ const autoLow = coarse || narrow() || (navigator.hardwareConcurrency || 8) <= 4;
 const quality = params.get('quality') === 'high' ? 'high' : params.get('quality') === 'low' ? 'low' : (autoLow ? 'low' : 'high');
 const manual = params.get('manual') === '1';
 const seed = parseInt(params.get('seed') || '1337', 10) || 1337;
+const SAVE_KEY = 'napali-rpg:v1:' + seed;
+if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage blocked */ } }
 
 // ---------- renderer ----------
 const canvas = document.getElementById('c');
@@ -20,7 +23,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.3, 6000);
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 20000);
 
 // lights for the toon materials (character + trees)
 const sun = new THREE.DirectionalLight(0xfff4dc, 2.6);
@@ -41,7 +44,34 @@ const clouds = buildClouds(seed + 2); scene.add(clouds);
 
 const charMesh = buildCharacter(grad); scene.add(charMesh);
 const player = new Player(charMesh, ground, BOUNDS);
-player.spawn(9, -6);
+// spawn partway down-valley on the floor, with the beach ~100 m ahead
+function valleyX(z) { let bx = 0, bh = Infinity; for (let x = -120; x <= 120; x += 2) { const h = ground(x, z); if (h > 0.5 && h < bh) { bh = h; bx = x; } } return bx; }
+const SPAWN = { x: valleyX(120) + 9, z: 120 };
+player.spawn(SPAWN.x, SPAWN.z);
+
+// ---------- trail markers + lookout ----------
+const trailPlan = planTrail(ground, SPAWN);
+const markers = trailPlan.markers.map((mk, i) => ({ ...mk, id: mk.kind + i, done: false }));
+const trail = buildMarkers(ground, markers, grad); scene.add(trail.group);
+const MARKER_XP = { cairn: 25, lookout: 40 };
+
+// ---------- save / load (localStorage) ----------
+function loadSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (!s) return;
+    for (const k of Object.keys(player.skills)) if (s.skills && s.skills[k]) {
+      player.skills[k].lv = Math.max(1, s.skills[k].lv | 0); player.skills[k].xp = Math.max(0, +s.skills[k].xp || 0);
+    }
+    for (const mk of markers) if (s.markers && s.markers.includes(mk.id)) { mk.done = true; trail.markDone(mk); }
+  } catch (e) { /* corrupt or blocked storage: start fresh */ }
+}
+let saveDirty = false, saveT = 0;
+function save() {
+  saveDirty = false;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ skills: player.skills, markers: markers.filter((m) => m.done).map((m) => m.id) })); } catch (e) { /* ignore */ }
+}
+loadSave();
 
 // ---------- input ----------
 const keys = new Set();
@@ -76,7 +106,7 @@ const joyEnd = (e) => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x
 joyEl.addEventListener('pointerup', joyEnd); joyEl.addEventListener('pointercancel', joyEnd);
 
 // camera orbit
-const cam = { yaw: 0, pitch: 0.3, dist: 9 };
+const cam = { yaw: 0, pitch: 0.08, dist: 5 }; // ~5 m behind, ~2 m up
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
@@ -87,7 +117,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const dragEnd = (e) => { if (drag && drag.id === e.pointerId) drag = null; };
 canvas.addEventListener('pointerup', dragEnd); canvas.addEventListener('pointercancel', dragEnd);
-canvas.addEventListener('wheel', (e) => { cam.dist = Math.min(18, Math.max(4, cam.dist * (1 + Math.sign(e.deltaY) * 0.08))); e.preventDefault(); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { cam.dist = Math.min(40, Math.max(2.5, cam.dist * (1 + Math.sign(e.deltaY) * 0.08))); e.preventDefault(); }, { passive: false });
 
 let virtual = null; // test / capture hook
 function readInput() {
@@ -98,53 +128,125 @@ function readInput() {
   if (keys.has('d') || keys.has('arrowright')) s += 1;
   if (keys.has('a') || keys.has('arrowleft')) s -= 1;
   if (joy.id !== null) { f += joy.y; s += joy.x; }
-  return { f, s, sprint: keys.has('shift') };
+  return { f, s, sprint: keys.has('shift') || sprintTouch };
 }
+
+// touch sprint button (hold)
+let sprintTouch = false;
+const sprintBtn = document.getElementById('sprint');
+sprintBtn.addEventListener('pointerdown', (e) => { sprintTouch = true; sprintBtn.setPointerCapture(e.pointerId); sprintBtn.classList.add('on'); e.preventDefault(); });
+const sprintEnd = () => { sprintTouch = false; sprintBtn.classList.remove('on'); };
+sprintBtn.addEventListener('pointerup', sprintEnd); sprintBtn.addEventListener('pointercancel', sprintEnd);
 
 // ---------- HUD ----------
 const fpsEl = document.getElementById('fps');
 let fpsOn = params.get('fps') === '1';
 fpsEl.hidden = !fpsOn;
 function toggleFps() { fpsOn = !fpsOn; fpsEl.hidden = !fpsOn; }
-const skillName = document.getElementById('skillName'), stateEl = document.getElementById('state'), xpFill = document.getElementById('xpfill');
-const toast = document.getElementById('toast');
+const stateEl = document.getElementById('state'), stamFill = document.getElementById('stamfill'), stamEl = document.getElementById('stamina');
+const skillEls = {};
+for (const el of document.querySelectorAll('#skills .sk')) skillEls[el.dataset.sk] = { el, lv: el.querySelector('.lv'), fill: el.querySelector('.fill') };
+const toast = document.getElementById('toast'), current = document.getElementById('current'), teaser = document.getElementById('teaser');
 let toastT = 0;
-player.onLevel = (sk, lv) => { toast.textContent = sk + ' Lv ' + lv + '!'; toast.hidden = false; toastT = 2.2; };
+function showToast(text) { toast.textContent = text; toast.hidden = false; toastT = 2.2; }
+player.onLevel = (sk, lv) => {
+  showToast(sk + ' Lv ' + lv + '!' + (sk === 'Climbing' ? ' · grip ' + maxClimbDeg(lv).toFixed(0) + '°' : sk === 'Swimming' ? ' · range ' + player.swimLimit + ' m' : ''));
+  saveDirty = true;
+};
 const hint = document.getElementById('hint');
 setTimeout(() => { hint.style.opacity = '0'; }, 9000);
-let lastHud = '';
+let lastHud = '', currentT = 0;
 function updateHud(dt) {
-  const s = player.skills[player.activeSkill];
-  const txt = player.activeSkill + ' Lv ' + s.lv + '|' + player.state + '|' + Math.floor(s.xp);
+  const sk = player.skills;
+  const txt = player.activeSkill + '|' + player.state + '|' + Math.round(player.stamina) + '|' + player.exhausted + '|' +
+    Object.keys(sk).map((k) => sk[k].lv + ':' + Math.floor(sk[k].xp)).join(',');
   if (txt !== lastHud) {
     lastHud = txt;
-    skillName.textContent = player.activeSkill + ' Lv ' + s.lv;
-    stateEl.textContent = player.state;
-    xpFill.style.width = Math.min(100, (s.xp / (40 * s.lv)) * 100).toFixed(1) + '%';
+    stateEl.textContent = player.exhausted ? player.state + ' · winded' : player.state;
+    const f = player.stamina / STAMINA_MAX;
+    stamFill.style.width = (f * 100).toFixed(1) + '%';
+    stamEl.className = player.exhausted ? 'out' : f < 0.35 ? 'low' : '';
+    for (const k of Object.keys(skillEls)) {
+      const e = skillEls[k];
+      e.lv.textContent = 'Lv ' + sk[k].lv;
+      e.fill.style.width = Math.min(100, (sk[k].xp / xpNeeded(sk[k].lv)) * 100).toFixed(1) + '%';
+      e.el.classList.toggle('active', k === player.activeSkill);
+    }
   }
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) toast.hidden = true; }
+  // soft hint when the current turns you back
+  if (player.currentHint) currentT = 1.6; else currentT -= dt;
+  current.classList.toggle('show', currentT > 0);
+}
+
+// ---------- markers: pickup + lookout teaser ----------
+function updateMarkers(dt) {
+  let nearLook = false;
+  for (const mk of markers) {
+    const d = Math.hypot(player.pos.x - mk.x, player.pos.z - mk.z);
+    if (mk.kind === 'lookout' && d < 12) nearLook = true;
+    if (!mk.done && d < 2.4) {
+      mk.done = true; trail.markDone(mk); trail.burst(mk.x, mk.top + 0.2, mk.z);
+      player.addXP('Hiking', MARKER_XP[mk.kind]);
+      if (!toastT || toastT <= 0.5) showToast((mk.kind === 'lookout' ? 'Lookout' : 'Trail marker') + ' +' + MARKER_XP[mk.kind] + ' Hiking XP');
+      saveDirty = true;
+    }
+  }
+  teaser.classList.toggle('show', nearLook);
+  saveT += dt;
+  if (saveDirty && saveT > 1) { saveT = 0; save(); }
 }
 
 // ---------- camera follow ----------
+// The camera sits on a boom behind the hiker. The boom is sampled against the heightfield and pulled in
+// before it would enter a wall, so the view never clips into or looks through the terrain.
 const lookAt = new THREE.Vector3(), desired = new THREE.Vector3(), tgt = new THREE.Vector3();
+let boom = cam.dist;
+const CAM_CLEAR = 0.5, BOOM_SAMPLES = 28;
+function groundAround(x, z, r) {
+  return Math.max(ground(x, z), ground(x + r, z), ground(x - r, z), ground(x, z + r), ground(x, z - r), 0);
+}
+function boomLimit(tx, ty, tz, dx, dy, dz, dist) {
+  // first sample along the boom that is too close to the ground; returns the safe length
+  let safe = dist;
+  for (let i = 1; i <= BOOM_SAMPLES; i++) {
+    const t = (i / BOOM_SAMPLES) * dist;
+    const x = tx + dx * t, y = ty + dy * t, z = tz + dz * t;
+    if (y < groundAround(x, z, 0.4) + CAM_CLEAR) { safe = Math.max(0.8, ((i - 1) / BOOM_SAMPLES) * dist - 0.2); break; }
+  }
+  return safe;
+}
 function placeCamera(dt, snap) {
-  tgt.set(player.pos.x, player.pos.y + 1.7, player.pos.z);
-  const cp = Math.cos(cam.pitch);
-  desired.set(tgt.x - Math.sin(cam.yaw) * cp * cam.dist, tgt.y + Math.sin(cam.pitch) * cam.dist + 0.8, tgt.z - Math.cos(cam.yaw) * cp * cam.dist);
-  const gy = Math.max(ground(desired.x, desired.z), 0) + 1.2;
-  if (desired.y < gy) desired.y = gy;
-  const k = snap ? 1 : 1 - Math.exp(-dt * 7);
-  camera.position.lerp(desired, k);
-  const gy2 = Math.max(ground(camera.position.x, camera.position.z), 0) + 1.0;
-  if (camera.position.y < gy2) camera.position.y = gy2;
+  tgt.set(player.pos.x, player.pos.y + 1.35, player.pos.z);
   lookAt.lerp(tgt, snap ? 1 : 1 - Math.exp(-dt * 10));
-  camera.lookAt(lookAt.x, lookAt.y + 0.6, lookAt.z);
+  const cp = Math.cos(cam.pitch);
+  let dx = -Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch) + 0.35 / cam.dist, dz = -Math.cos(cam.yaw) * cp;
+  const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
+  const len = cam.dist * dl;
+  const safe = boomLimit(lookAt.x, lookAt.y, lookAt.z, dx, dy, dz, len);
+  // pull in immediately, ease back out
+  boom = snap || safe < boom ? safe : boom + (safe - boom) * (1 - Math.exp(-dt * 2.5));
+  boom = Math.min(boom, safe);
+  desired.set(lookAt.x + dx * boom, lookAt.y + dy * boom, lookAt.z + dz * boom);
+  const gy = groundAround(desired.x, desired.z, 0.5) + CAM_CLEAR;
+  if (desired.y < gy) desired.y = gy;
+  camera.position.copy(desired);
+  camera.lookAt(lookAt.x, lookAt.y + 0.25, lookAt.z);
+}
+// does the segment from the camera to the hiker's head stay above the terrain? (used by tests)
+function lineOfSight() {
+  const a = camera.position, b = tgt; let minClear = Infinity;
+  for (let i = 1; i < 40; i++) {
+    const t = i / 40, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t;
+    minClear = Math.min(minClear, y - ground(x, z));
+  }
+  return minClear;
 }
 
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
-function step(dt) {
+function step(dt, draw = true) {
   dt = Math.min(dt, 0.1);
   time += dt;
   const inp = readInput();
@@ -152,12 +254,15 @@ function step(dt) {
   const right = { x: -Math.cos(cam.yaw), z: Math.sin(cam.yaw) };
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
   player.update(dt, mv, !!inp.sprint);
+  updateMarkers(dt);
   placeCamera(dt, false);
+  trail.update(dt, time);
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
   clouds.userData.face(camera);
   sea.material.uniforms.uTime.value = time;
   terrain.mesh.material.uniforms.uTime.value = time;
+  if (!draw) { updateHud(dt); return; }
   renderer.render(scene, camera);
   stats.calls = renderer.info.render.calls; stats.triangles = renderer.info.render.triangles; stats.frames++;
   updateHud(dt);
@@ -180,6 +285,7 @@ function resize() {
   updateTouchUI();
 }
 addEventListener('resize', resize);
+addEventListener('pagehide', () => { if (saveDirty) save(); });
 
 placeCamera(0, true);
 if (!manual) requestAnimationFrame((t) => { last = t; frame(t); });
@@ -195,6 +301,40 @@ window.__game = {
   stats,
   get fps() { return fpsShown; },
   skills: player.skills,
+  get stamina() { return player.stamina; },
+  set stamina(v) { player.stamina = v; player.exhausted = v <= 0; },
+  get exhausted() { return player.exhausted; },
+  get maxClimb() { return player.maxClimb; },
+  get swimLimit() { return player.swimLimit; },
+  get shore() { return player.shoreInfo(player.pos.x, player.pos.z).dist; },
+  get currentHint() { return player.currentHint; },
+  get currentShown() { return current.classList.contains('show'); },
+  get teaserShown() { return teaser.classList.contains('show'); },
+  get teaserText() { return teaser.textContent; },
+  get camPos() { return { x: camera.position.x, y: camera.position.y, z: camera.position.z }; },
+  get boom() { return boom; },
+  valleyX, spawn: SPAWN,
+  // standing height of the hiker's body (outline hulls excluded)
+  get hikerHeight() {
+    charMesh.updateMatrixWorld(true); const b = new THREE.Box3(), tmp = new THREE.Box3();
+    charMesh.traverse((o) => { if (o.isMesh && o.material.side !== THREE.BackSide) { o.geometry.computeBoundingBox(); b.union(tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld)); } });
+    return b.max.y - b.min.y;
+  },
+  get hikerHeightSpec() { return HIKER_HEIGHT; },
+  lineOfSight,
+  markers,
+  trailReachable: trailPlan.reachable,
+  setSkill(sk, lv, xp = 0) { player.skills[sk].lv = lv; player.skills[sk].xp = xp; lastHud = ''; },
+  save, loadSaved() { return localStorage.getItem(SAVE_KEY); },
+  // run the real movement code on a synthetic inclined plane (slope in degrees, rising toward +x)
+  simulateSlope({ deg, climbLv = 1, seconds = 3, stamina = STAMINA_MAX, dir = 1 }) {
+    const tn = Math.tan(deg * Math.PI / 180);
+    const p = new Player(buildCharacter(grad), (x) => 50 + (x - 100) * tn, { x0: -1e4, x1: 1e4, z0: -1e4, z1: 1e4 });
+    p.skills.Climbing.lv = climbLv; p.spawn(100, 0); p.stamina = stamina;
+    const y0 = p.pos.y, states = new Set(); let minSt = p.stamina;
+    for (let i = 0; i < Math.round(seconds * 30); i++) { p.update(1 / 30, { x: dir, z: 0 }, false); states.add(p.state); minSt = Math.min(minSt, p.stamina); }
+    return { rise: p.pos.y - y0, states: [...states], maxClimb: p.maxClimb, stamina: p.stamina, minStamina: minSt };
+  },
   cam,
   setVirtualInput(v) { virtual = v; },
   teleport(x, z) { player.spawn(x, z); placeCamera(0, true); },
@@ -202,5 +342,6 @@ window.__game = {
     camera.position.set(px, py, pz); camera.lookAt(tx, ty, tz);
     sky.position.copy(camera.position); clouds.userData.face(camera); renderer.render(scene, camera);
   },
-  advance(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); },
+  // step the game n times; draw=false skips rendering (fast simulation for tests)
+  advance(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) step(dt, draw && i === n - 1); },
 };

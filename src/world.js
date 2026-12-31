@@ -3,8 +3,11 @@ import { makeNoise } from './noise.js';
 
 export const SUN = new THREE.Vector3(-0.58, 0.52, 0.78).normalize();
 export const FOG_COLOR = new THREE.Color('#cdeef2');
-export const FOG_DENSITY = 0.0015;
-export const BOUNDS = { x0: -255, x1: 255, z0: -270, z1: 150 };
+export const FOG_DENSITY = 0.00042;
+// World units are metres. The v0 layout is drawn at 1/5 scale in "layout units" and blown up by
+// WORLD_SCALE so the valley, ridges and beach land near real Hanakāpīʻai proportions (see README).
+export const WORLD_SCALE = 5;
+export const BOUNDS = { x0: -1275, x1: 1275, z0: -1100, z1: 650 };
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -12,56 +15,74 @@ const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t 
 // ---------- Height field: ridge-and-valley "pali" coast ----------
 export function makeHeightFn(seed) {
   const n = makeNoise(seed);
-  const P = 170; // valley spacing (valley at x=0, ridges at +-85)
-  function sample(x, z) {
+  const S = WORLD_SCALE;
+  const P = 170; // valley spacing in layout units (valley at x=0, ridges at +-85 => 850 m ridge to ridge)
+  function sample(X, Z) {
+    const x = X / S, z = Z / S; // layout units
     const meander = (7 * Math.sin(z * 0.017 + 1.3) + 5 * n.noise(z * 0.008, 3.7)) * clamp((70 - z) / 60, 0, 1);
     const xm = x - meander;
     const u = (((xm % P) + P * 1.5) % P) - P / 2;
     const d = Math.abs(u) / (P / 2);               // 0 valley centre .. 1 knife-edge crest
     const inland = clamp((60 - z) / 290, 0, 1);
-    const crest = 46 + 135 * Math.pow(inland, 0.55) + 20 * n.fbm(x * 0.004 + 7, z * 0.007, 3) + 9 * n.noise(x * 0.02, z * 0.05);
-    const floor = 1.6 + 34 * Math.pow(inland, 1.7) + Math.max(0, -175 - z) * 1.5 + 1.2 * n.fbm(x * 0.03, z * 0.03, 2);
+    const crest = S * (46 + 135 * Math.pow(inland, 0.55) + 20 * n.fbm(x * 0.004 + 7, z * 0.007, 3) + 9 * n.noise(x * 0.02, z * 0.05));
+    // valley floor in metres: a few metres above the sea at the mouth, climbing to the headwall
+    const floor = 1.6 + S * (34 * Math.pow(inland, 1.7) + Math.max(0, -175 - z) * 1.5) + 1.2 * n.fbm(x * 0.03, z * 0.03, 2);
     const s = clamp((d - 0.14) / 0.86, 0, 1);
     let prof = Math.pow(1.6 * s * s - 0.6 * s * s * s, 0.8);      // V-shaped crest (non-zero slope at s=1)
-    // side spurs make the walls step and buttress
     prof = clamp(prof + 0.12 * n.fbm(x * 0.013, z * 0.022, 3) * Math.sin(Math.PI * s), 0, 1.1);
     let h = floor + (crest - floor) * prof;
-    // fluted grooves running down the cliff faces (vary along z, stretched along x)
+    // fluted grooves running down the cliff faces
     const fl = 1 - Math.abs(n.noise(x * 0.012 + 11, z * 0.06));
     const fl2 = 1 - Math.abs(n.noise(x * 0.02 - 5, z * 0.13));
-    const A = (22 * (0.45 + inland)) * Math.pow(Math.sin(Math.PI * Math.min(1, prof)), 0.7);
+    const A = S * (22 * (0.45 + inland)) * Math.pow(Math.sin(Math.PI * Math.min(1, prof)), 0.7);
     h += A * (fl * fl * 0.8 + fl2 * fl2 * 0.45 - 0.7);
-    // stream down the valley floor
-    const stream = Math.exp(-(u * u) / 3) * (d < 0.12 ? 1 : 0);
+    // stream down the valley floor: ~5-6 m wide, ~1 m deep
+    const um = u * S;
+    const stream = Math.exp(-(um * um) / 8) * (d < 0.12 ? 1 : 0);
     h -= 0.9 * stream;
     // coastline: ridges run out as headland sea cliffs, valley floor becomes a beach
     const zc = 46 + 46 * Math.pow(d, 1.5) + 9 * n.noise(x * 0.02, 9.1) + 4 * n.noise(x * 0.09, 2.3);
-    const w = 15 - 12 * d;
-    const tc = sstep(zc - w, zc + w * 0.4, z);
-    const hs = -5 - Math.max(0, z - zc) * 0.25;
+    const wdt = 15 - 12 * d;
+    const tc = sstep(zc - wdt, zc + wdt * 0.4, z);
+    const hs = -2.5 - Math.max(0, Z - zc * S) * 0.09;   // seabed in metres
     h = h + (hs - h) * tc;
     return { h, stream: stream * (1 - tc), d };
   }
   return sample;
 }
 
+// Grid warp: dense cells around the playable valley mouth, coarser toward the far ridges and sea.
+// Separable (x depends only on i, z only on j), so every cell is still an axis-aligned rectangle.
+function makeWarp(c, Ln, Lp, kn, kp) {
+  const sn = Math.sinh(kn), sp = Math.sinh(kp);
+  return {
+    at(t) { return t < 0 ? c + Ln * Math.sinh(kn * t) / sn : c + Lp * Math.sinh(kp * t) / sp; },
+    inv(v) { const r = v - c; return r < 0 ? Math.asinh((r / Ln) * sn) / kn : Math.asinh((r / Lp) * sp) / kp; },
+  };
+}
+const WARP_X = makeWarp(0, 1275, 1275, 2.4, 2.4);
+const WARP_Z = makeWarp(0, 1100, 650, 2.5, 1.5);
+
 // ---------- Terrain mesh + ground query that matches the triangles ----------
 export function buildTerrain(sample, quality) {
   const NX = quality === 'high' ? 280 : 150;
   const NZ = quality === 'high' ? 230 : 124;
   const { x0, x1, z0, z1 } = BOUNDS;
-  const dx = (x1 - x0) / NX, dz = (z1 - z0) / NZ;
   const W = NX + 1, Hn = NZ + 1;
+  const XS = new Float64Array(W), ZS = new Float64Array(Hn);
+  for (let i = 0; i < W; i++) XS[i] = WARP_X.at((i / NX) * 2 - 1);
+  for (let j = 0; j < Hn; j++) ZS[j] = WARP_Z.at((j / NZ) * 2 - 1);
+  XS[0] = x0; XS[NX] = x1; ZS[0] = z0; ZS[NZ] = z1;
   const heights = new Float32Array(W * Hn);
   const pos = new Float32Array(W * Hn * 3);
   const aStream = new Float32Array(W * Hn);
   const aVar = new Float32Array(W * Hn);
   const vn = makeNoise(99);
   for (let j = 0; j < Hn; j++) for (let i = 0; i < W; i++) {
-    const x = x0 + i * dx, z = z0 + j * dz, k = j * W + i;
+    const x = XS[i], z = ZS[j], k = j * W + i;
     const r = sample(x, z);
     heights[k] = r.h; aStream[k] = r.stream;
-    aVar[k] = vn.noise(x * 0.06, z * 0.22) * 0.6 + vn.noise(x * 0.01, z * 0.01) * 0.4;
+    aVar[k] = vn.noise(x * 0.012, z * 0.044) * 0.6 + vn.noise(x * 0.002, z * 0.002) * 0.4;
     pos[k * 3] = x; pos[k * 3 + 1] = r.h; pos[k * 3 + 2] = z;
   }
   const idx = new Uint32Array(NX * NZ * 6);
@@ -78,9 +99,15 @@ export function buildTerrain(sample, quality) {
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
 
+  function cell(v, lo, hi, warp, N, A) {
+    v = clamp(v, lo, hi - 1e-3);
+    let i = clamp(Math.floor((warp.inv(v) + 1) * 0.5 * N), 0, N - 1);
+    while (i > 0 && A[i] > v) i--;
+    while (i < N - 1 && A[i + 1] <= v) i++;
+    return [i, (v - A[i]) / (A[i + 1] - A[i])];
+  }
   function ground(x, z) {
-    const fx = (clamp(x, x0, x1 - 1e-3) - x0) / dx, fz = (clamp(z, z0, z1 - 1e-3) - z0) / dz;
-    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    const [i, u] = cell(x, x0, x1, WARP_X, NX, XS), [j, v] = cell(z, z0, z1, WARP_Z, NZ, ZS);
     const k = j * W + i;
     const ha = heights[k], hb = heights[k + 1], hc = heights[k + W], hd = heights[k + W + 1];
     if (u + v < 1) return ha + (hb - ha) * u + (hc - ha) * v;
@@ -127,7 +154,7 @@ export function buildTerrain(sample, quality) {
         col = mix(col, vec3(0.36,0.78,0.86), smoothstep(0.35,0.6,vStream));
         float wet = smoothstep(0.9, 0.2, h);
         col = mix(col, col*vec3(0.85,0.86,0.82), wet*sand);
-        float foam = smoothstep(0.35, 0.05, abs(h - 0.12 - 0.12*sin(uTime*1.3 + vW.x*0.15)));
+        float foam = smoothstep(0.35, 0.05, abs(h - 0.12 - 0.12*sin(uTime*1.3 + vW.x*0.08)));
         col = mix(col, vec3(0.97,1.0,1.0), foam*0.9);
         // aerial perspective
         float dist = length(vW - cameraPosition);
@@ -151,24 +178,24 @@ export function makeToonGradient() {
 }
 
 export function buildTrees(ground, quality, gradientMap) {
-  const COUNT = quality === 'high' ? 700 : 340;
+  const COUNT = quality === 'high' ? 700 : 320;
   const geo = new THREE.IcosahedronGeometry(1, 1);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const outMat = new THREE.MeshBasicMaterial({ color: 0x173b33, side: THREE.BackSide });
   // trees between the camera and the player get cut away so they never hide the hero
   const playerU = { value: new THREE.Vector3() };
-  const addCutaway = (m, R) => {
+  // a whole tree clump that sits between the camera and the hiker is collapsed in the vertex shader,
+  // so the hero (and the view down the boom) is never hidden; trunk + outline hide together
+  const addCutaway = (m, hullScale) => {
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uPlayer = playerU;
-      sh.vertexShader = 'varying vec3 vTreeW;\n' + sh.vertexShader.replace('#include <project_vertex>',
-        '#include <project_vertex>\n  vTreeW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
-      sh.fragmentShader = 'uniform vec3 uPlayer;\nvarying vec3 vTreeW;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>',
-        '#include <clipping_planes_fragment>\n  { vec3 ab = uPlayer - cameraPosition; float tr = dot(vTreeW - cameraPosition, ab) / dot(ab, ab); float t = clamp(tr, 0.0, 1.0);\n' +
-        '    if ((tr < 1.0 && length(vTreeW - (cameraPosition + ab * t)) < ' + R.toFixed(2) + ') || length(vTreeW - uPlayer) < ' + (R * 1.2).toFixed(2) +
-        ' || length(vTreeW - cameraPosition) < ' + (R + 0.5).toFixed(2) + ') discard; }');
+      sh.vertexShader = 'uniform vec3 uPlayer;\n' + sh.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\n  { vec3 tc = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; float tr = length(instanceMatrix[0].xyz) / ' + hullScale.toFixed(3) + ';\n' +
+        '    vec3 ab = uPlayer - cameraPosition; float t = clamp(dot(tc - cameraPosition, ab) / dot(ab, ab), 0.0, 1.0);\n' +
+        '    if (length(tc - (cameraPosition + ab * t)) < tr + 1.2) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }');
     };
   };
-  addCutaway(mat, 2.4); addCutaway(outMat, 3.6);
+  addCutaway(mat, 1.0); addCutaway(outMat, 1.07);
   const trees = new THREE.InstancedMesh(geo, mat, COUNT);
   const outl = new THREE.InstancedMesh(geo, outMat, COUNT);
   const n = makeNoise(7);
@@ -177,18 +204,19 @@ export function buildTrees(ground, quality, gradientMap) {
   let placed = 0, tries = 0;
   while (placed < COUNT && tries < COUNT * 60) {
     tries++;
-    const x = -150 + n.rnd() * 300, z = -230 + n.rnd() * 285;
+    const lx = -150 + n.rnd() * 300, lz = -230 + n.rnd() * 285; // layout units
+    const x = lx * WORLD_SCALE, z = lz * WORLD_SCALE;
     const h = ground(x, z);
-    if (h < 2.8 || h > 150) continue;
-    const e = 1.2;
+    if (h < 2.8 || h > 750) continue;
+    const e = 3;
     const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e), gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e);
     const sl = Math.hypot(gx, gz);
     if (sl > 1.1) continue;
-    const dens = n.fbm(x * 0.03, z * 0.03, 2) + 0.15 - sl * 0.25;
+    const dens = n.fbm(lx * 0.03, lz * 0.03, 2) + 0.15 - sl * 0.25;
     if (n.rnd() > dens + 0.35) continue;
-    if (Math.abs(x) < 16 && z > -150) continue; // keep the valley-floor trail open
-    if (Math.abs(x) < 26 && z > -150 && n.rnd() < 0.7) continue;
-    const r = 1.3 + n.rnd() * 2.0;
+    if (Math.abs(x) < 22 && z > -750) continue; // keep the valley-floor trail open
+    if (Math.abs(x) < 60 && z > -750 && n.rnd() < 0.6) continue;
+    const r = 3 + n.rnd() * 4.5; // canopy 6-15 m across
     p.set(x, h + r * 0.35, z);
     q.setFromEuler(new THREE.Euler(0, n.rnd() * 6.28, 0));
     s.set(r, r * (0.7 + n.rnd() * 0.25), r);
@@ -247,11 +275,11 @@ export function buildClouds(seed = 3) {
   for (let i = 0; i < 13; i++) {
     const ang = (i / 13) * Math.PI * 2 + n.rnd() * 0.4;
     const big = i % 4 === 0;
-    specs.push({ ang, r: 1300 + n.rnd() * 700, y: (big ? 170 : 230) + n.rnd() * 260, w: (big ? 900 : 420) + n.rnd() * 380, tall: big ? 0.75 : 0.5 });
+    specs.push({ ang, r: 5200 + n.rnd() * 2800, y: (big ? 680 : 920) + n.rnd() * 1040, w: (big ? 3600 : 1680) + n.rnd() * 1520, tall: big ? 0.75 : 0.5 });
   }
   // a towering one over the sea, in the default view
-  specs.push({ ang: 0.08, r: 1500, y: 230, w: 1150, tall: 0.8 });
-  specs.push({ ang: -0.55, r: 1200, y: 360, w: 560, tall: 0.5 });
+  specs.push({ ang: 0.08, r: 6000, y: 920, w: 4600, tall: 0.8 });
+  specs.push({ ang: -0.55, r: 4800, y: 1440, w: 2240, tall: 0.5 });
   for (const [i, sp] of specs.entries()) {
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
@@ -298,7 +326,7 @@ export function buildClouds(seed = 3) {
 
 // ---------- Sea: teal gradient, shallow turquoise, foam, silver glints ----------
 export function buildSea(ground) {
-  const R = 128, { x0, x1, z0, z1 } = BOUNDS;
+  const R = 256, { x0, x1, z0, z1 } = BOUNDS;
   const data = new Uint8Array(R * R * 4);
   for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) {
     const x = x0 + (i + 0.5) / R * (x1 - x0), z = z0 + (j + 0.5) / R * (z1 - z0);
@@ -336,14 +364,14 @@ export function buildSea(ground) {
         // colour: shallow turquoise -> teal -> deep blue, then horizon haze
         vec3 shallow = vec3(0.30,0.86,0.80), teal = vec3(0.06,0.62,0.66), deep = vec3(0.05,0.38,0.62);
         vec3 col = mix(shallow, teal, smoothstep(0.3, 3.5, depth));
-        col = mix(col, deep, smoothstep(6.0, 22.0, depth) * 0.75 + smoothstep(150.0, 900.0, dist)*0.25);
+        col = mix(col, deep, smoothstep(6.0, 22.0, depth) * 0.75 + smoothstep(500.0, 3000.0, dist)*0.25);
         // anime wave streaks: hard-edged lighter patches
         float st = vnoise(vec2(p.x*0.035 + t*0.03, p.y*0.16 - t*0.18));
-        col += vec3(0.06,0.09,0.08) * smoothstep(0.70, 0.73, st) * (1.0 - smoothstep(300.0, 700.0, dist));
+        col += vec3(0.06,0.09,0.08) * smoothstep(0.70, 0.73, st) * (1.0 - smoothstep(900.0, 2200.0, dist));
         // broad sun sheen
         col += vec3(0.55,0.60,0.55) * pow(sd, 8.0) * 0.35;
         // silver glints: sparse shimmering cells, scaled with distance so they stay pixel-crisp
-        float sc = 1.6 / (1.0 + dist*0.012);
+        float sc = 1.6 / (1.0 + dist*0.006);
         vec2 g = p*sc;
         float a1 = vnoise(g + vec2(t*0.9, -t*0.6)), a2 = vnoise(g*1.73 - vec2(t*0.7, t*1.1));
         float sp = a1*a2;
@@ -355,12 +383,12 @@ export function buildSea(ground) {
         float fn = smoothstep(0.35, 0.55, vnoise(p*0.6 + t*0.3));
         col = mix(col, vec3(0.96,1.0,1.0), fw*mix(0.5,1.0,fn));
         // horizon haze
-        float f = 1.0 - exp(-pow(0.0009*dist, 2.0));
+        float f = 1.0 - exp(-pow(0.00032*dist, 2.0));
         col = mix(col, uFog, clamp(f,0.0,0.85));
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
-  const geo = new THREE.PlaneGeometry(9000, 9000, 1, 1);
+  const geo = new THREE.PlaneGeometry(36000, 36000, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(0, 0, 0);
