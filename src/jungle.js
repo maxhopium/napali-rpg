@@ -166,7 +166,7 @@ export function buildJungle(o) {
   const CAP = high ? { tree: 420, ros: 140, tuft: 1400, imp: 1600, bits: 900, birds: 12 } : { tree: 120, ros: 48, tuft: 450, imp: 700, bits: 260, birds: 8 };
   const RAD = high ? { tree: 160, ros: 120, tuft: 75, imp: 900, bits: 50 } : { tree: 110, ros: 75, tuft: 46, imp: 560, bits: 32 };
   // phone tier: the whole jungle shares one triangle budget (what the old forest clumps cost), impostors take what is left
-  const TRI_BUDGET = high ? 60000 : 18500;
+  let TRI_BUDGET = high ? 60000 : 18500; const TRI_BASE = TRI_BUDGET;
   const trail = demW.trail, stream = demW.stream, HW = typeof stream.HW === 'number' ? stream.HW : 4;
   const hDry = o.hDry || 170;
   const rnd = mulberry32(o.seed || 8128), nz = makeNoise(31);
@@ -394,10 +394,11 @@ export function buildJungle(o) {
     camera.getWorldDirection(fwd); let fx = fwd.x, fz = fwd.z; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     const cx = camera.position.x, cz = camera.position.z;
     const halfV = camera.fov * Math.PI / 360, halfH = Math.atan(Math.tan(halfV) * camera.aspect), cosA = Math.cos(Math.min(1.45, halfH + 0.5 + Math.max(0, -fwd.y) * 0.6));
+    const ks = Math.min(1, TRI_BUDGET / TRI_BASE), cT = Math.ceil(CAP.tree * ks), cR = Math.ceil(CAP.ros * ks), cU = Math.ceil(CAP.tuft * ks); // a smaller share shrinks the near shell too, nearest first
     const tl = gather('tree', cx, cz, fx, fz, cosA, RAD.imp, 16);
-    drawn.tree = fillShaped(mTree, L.tree, tl.subarray(0, Math.min(tl.length, CAP.tree)).filter((v) => v / 1048576 < RAD.tree * RAD.tree), CAP.tree, 'tree');
-    drawn.ros = fillShaped(mRos, L.ros, gather('ros', cx, cz, fx, fz, cosA, RAD.ros, 12), CAP.ros, 'ros');
-    drawn.tuft = fillShaped(mTuft, L.tuft, gather('tuft', cx, cz, fx, fz, cosA, RAD.tuft, 8), CAP.tuft, 'tuft');
+    drawn.tree = fillShaped(mTree, L.tree, tl.subarray(0, Math.min(tl.length, cT)).filter((v) => v / 1048576 < RAD.tree * RAD.tree), cT, 'tree');
+    drawn.ros = fillShaped(mRos, L.ros, gather('ros', cx, cz, fx, fz, cosA, RAD.ros, 12), cR, 'ros');
+    drawn.tuft = fillShaped(mTuft, L.tuft, gather('tuft', cx, cz, fx, fz, cosA, RAD.tuft, 8), cU, 'tuft');
     const bl = gather('bits', cx, cz, fx, fz, cosA, RAD.bits, 8), BM = mBits.instanceMatrix.array, BC = mBits.instanceColor.array, bd = L.bits.d; let m = 0;
     for (let q = 0; q < bl.length && m < CAP.bits; q++) { const k = bl[q] % 1048576, b = k * 12; const lift = bd[b + 9] === 0 ? 0.1 : 0.06;
       writeMat(BM, m * 16, bd[b], bd[b + 1] + lift, bd[b + 2], bd[b + 3], bd[b + 4], 1, bd[b + 5]); BC[m * 3] = bd[b + 6]; BC[m * 3 + 1] = bd[b + 7]; BC[m * 3 + 2] = bd[b + 8]; m++; }
@@ -484,5 +485,6 @@ export function buildJungle(o) {
   const ripeMangoes = () => { const out = []; for (let k = 0; k < L.tree.n; k++) { const b = k * 20; if (L.tree.d[b + 18] === KI.mango && L.tree.d[b + 19]) out.push({ x: L.tree.d[b], z: L.tree.d[b + 2], r: Math.max(2.6, L.tree.d[b + 6] * 0.55) }); } return out; };
   const fallenPlums = () => { const out = []; for (let k = 0; k < L.bits.n; k++) { const b = k * 12; if (L.bits.d[b + 9] === 1 && L.bits.d[b + 10]) out.push({ x: L.bits.d[b], z: L.bits.d[b + 2] }); } return out; };
   group.userData.player = U.uPlayer.value;
-  return { home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  const setTriBudget = (n) => { const v = Math.min(TRI_BASE, Math.max(0, n)); if (v !== TRI_BUDGET) { TRI_BUDGET = v; dirty = true; } return TRI_BUDGET; };
+  return { setTriBudget, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

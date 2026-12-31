@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildJungle } from './jungle.js';
+import { buildRocks } from './rocks.js';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildHero, HeroAnim } from './hero.js';
@@ -155,6 +156,16 @@ const trailPlan = DEM ? { markers: acts.list.filter((a) => a.kind === 'cairn').m
   : planTrail(ground, SPAWN, undefined, waterAt);
 const markers = trailPlan.markers.map((mk, i) => ({ ...mk, id: mk.kind + i, done: false }));
 const trail = buildMarkers(ground, markers, grad, river.rocks); scene.add(trail.group);
+
+// ---------- v0.9 rocks + river boulders (src/rocks.js): placed now that the swings and markers are known ----------
+let rocks = null;
+if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for before/after shots
+  const relief = await fetch((params.get('demdir') || 'data/dem/') + 'rock-relief.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  rocks = buildRocks({ demW, ground, waterAt, quality, grad, acts: acts.list, swingSites, markers, relief });
+  scene.add(rocks.group);
+  // the hiker, the moves and the dog stand on boulders; everything else keeps the bare ground
+  player.ground = rocks.ground; player.waterAt = rocks.waterAt; moves.waterAt = rocks.waterAt; dog.ground = rocks.ground; dog.waterAt = rocks.waterAt;
+}
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
 // ---------- save / load (localStorage) ----------
@@ -530,6 +541,7 @@ function step(dt, draw = true) {
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
   if (jungle) for (const pk of jungle.update(dt, time, player.pos, camera)) junglePick(pk);
+  if (rocks) { rocks.update(dt, camera, time); if (jungle && quality === 'low') jungle.setTriBudget(jungle.triBase - Math.ceil(rocks.drawnTris / 500) * 500); } // phone tier: boulders come out of the jungle's triangle share
   clouds.userData.face(camera);
   sea.material.uniforms.uTime.value = time;
   terrain.mesh.material.uniforms.uTime.value = time;
@@ -643,6 +655,7 @@ window.__game = {
   terrainMode: DEM ? 'dem' : 'procedural',
   dem: DEM ? demHooks() : null,
   jungle,
+  rocks,
   get scene() { return scene; },
   get camera() { return camera; },
   reachable(x, z) { return trailPlan.isReachable(x, z); },

@@ -951,6 +951,51 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(cv.shown && cv.hits.length === 0 && cv.sw <= cv.iw, w + 'x' + h + ': results card (' + cv.card + ') overlaps no visible HUD element' + (cv.hits.length ? ' -> OVERLAP ' + cv.hits.join(' | ') : ''));
     await ctx.close();
   }
+
+  // ---------- v0.9 rocks + river boulders ----------
+  console.log('Rocks + river boulders (v0.9)');
+  {
+    const { ctx, page, log } = await open(browser, 390, 844, '?quality=low&terrain=dem&reset=1', true);
+    const rs = await page.evaluate(() => { const g = window.__game, R = g.rocks, d = g.dem, st = R.stats(), cl = R.clearance();
+      // the tread itself: no boulder bump anywhere on the trail centreline or 1 m either side of it
+      let bumps = 0, checked = 0;
+      for (let k = 0; k < d.trailN - 1; k++) { const a = d.trailPoint(k), b = d.trailPoint(k + 1), tx = b.x - a.x, tz = b.z - a.z, tl = Math.hypot(tx, tz) || 1;
+        for (const o of [-1, 0, 1]) { const x = a.x - tz / tl * o, z = a.z + tx / tl * o; checked++; if (R.topAt(x, z) > d.groundAt(x, z) + 0.02) bumps++; } }
+      const fords = d.crossings.map((c) => { let n = 0; for (let k = 0; k < d.trailN; k++) { const p = d.trailPoint(k); if (Math.hypot(p.x - c.x, p.z - c.z) < 15 && R.topAt(p.x, p.z) > d.groundAt(p.x, p.z) + 0.02) n++; } return n; });
+      return { st, cl, bumps, checked, fords }; });
+    const c = rs.st.counts;
+    ok(rs.cl.inChannel >= 300 && c.relief >= 50 && c.crossing >= 60 && c.falls >= 15 && c.stones >= 300 && c.talus >= 10 && c.beach >= 3,
+      'rocks placed: ' + rs.st.total + ' in all, ' + rs.cl.inChannel + ' boulders in the stream bed (' + c.relief + ' on real lidar bumps), ' + c.crossing + ' at the crossings, ' + c.falls + ' round the falls pool, ' + c.stones + ' shallows stones, ' + c.talus + ' talus, ' + c.beach + ' beach boulders');
+    ok(rs.bumps === 0 && rs.fords.every((n) => n === 0) && rs.cl.trail >= 1.8 && rs.cl.ford >= 3.5,
+      'crossing path clear: 0 boulder bumps on ' + rs.checked + ' trail samples (centreline ±1 m) and through all ' + rs.fords.length + ' crossings; nearest rock edge ' + rs.cl.trail.toFixed(1) + ' m from the tread, ' + rs.cl.ford.toFixed(1) + ' m at the fords');
+    ok(rs.cl.swing >= 5 && rs.cl.marker >= 3, 'rope-swing arcs and markers kept clear: nearest rock ' + rs.cl.swing.toFixed(1) + ' m from a swing line, ' + rs.cl.marker.toFixed(1) + ' m from a marker');
+    // hero vs boulder: walking into a big one stops you (never inside it); a hop from its foot lands on top
+    const hc = await page.evaluate(() => { const g = window.__game, Rk = g.rocks, d = g.dem;
+      const cand = Rk.rocks.filter((r) => r.wy < -500 && r.R >= 1.2 && r.top - d.groundAt(r.x, r.z) > 0.8 && r.kind !== 'talus').map((r) => ({ r, a: d.trailArc(r.x, r.z, 40) })).filter((q) => q.a).sort((a, b) => a.a.s - b.a.s);
+      for (const { r } of cand.slice(0, 15)) {
+        let best = null; for (let a = 0; a < 6.28; a += 0.39) { const x = r.x + Math.sin(a) * (r.R + 1.6), z = r.z + Math.cos(a) * (r.R + 1.6); if (g.water(x, z).depth > 0) continue; const sl = Math.abs(d.groundAt(x, z) - d.groundAt(r.x, r.z)); if (!best || sl < best.sl) best = { sl, a }; }
+        if (!best) continue;
+        const run = (jump) => { const o = jump ? r.R + 0.5 : r.R + 1.6, sx = r.x + Math.sin(best.a) * o, sz = r.z + Math.cos(best.a) * o; g.teleport(sx, sz); g.cam.yaw = Math.atan2(r.x - sx, r.z - sz);
+          const states = new Set(); let minIn = Infinity;
+          for (let i = 0; i < 90; i++) { g.setVirtualInput(jump && i > 22 ? null : { f: 1, s: 0 }); if (jump && i === 1) g.press('jump'); g.advance(1 / 30, 1, false); const P = g.pos, top = Rk.topAt(P.x, P.z); states.add(g.state); if (top > -1e9 && g.state !== 'Airborne') minIn = Math.min(minIn, P.y - top); }
+          g.setVirtualInput(null); const P = g.pos; return { lift: P.y - d.groundAt(P.x, P.z), dc: Math.hypot(P.x - r.x, P.z - r.z), states: [...states], minIn }; };
+        const w = run(false); if (!w.states.includes('Blocked')) continue;
+        const h = run(true); return { R: r.R, H: r.top - d.groundAt(r.x, r.z), w, h };
+      }
+      return null; });
+    ok(!!hc && hc.w.minIn >= -0.02 && hc.w.dc > hc.R * 0.5, 'walking into a ' + (hc ? hc.H.toFixed(1) : '?') + ' m boulder: Blocked at its side (stopped ' + (hc ? hc.w.dc.toFixed(1) : '?') + ' m from its centre), never inside it');
+    ok(!!hc && hc.h.lift > 0.3 && hc.h.dc < hc.R && hc.h.minIn >= -0.02, 'hop from its foot: landed on top, ' + (hc ? hc.h.lift.toFixed(2) : '?') + ' m above the ground beside it');
+    const rows = [];
+    for (const where of ['beach', 'trail middle', 'falls']) {
+      await page.evaluate((where) => { const g = window.__game, d = g.dem; const p = where === 'beach' ? d.trailPoint(6) : where === 'falls' ? { x: d.falls.base.x, z: d.falls.base.z - 40 } : d.trailPoint(Math.round(d.trailN / 2));
+        g.teleport(p.x, p.z); if (where === 'falls') { g.cam.yaw = Math.atan2(d.falls.x - p.x, d.falls.z - p.z); g.cam.pitch = 0.05; } }, where);
+      await page.keyboard.down('w'); await page.waitForTimeout(1500); await page.keyboard.up('w'); await page.waitForTimeout(300);
+      const inf = await info(page), rd = await page.evaluate(() => window.__game.rocks.stats().drawn[0]); rows.push({ where, calls: inf.calls, tris: inf.triangles, rd });
+    }
+    ok(rows.every((r) => r.calls <= 31 && r.tris <= 97000) && rows.some((r) => r.rd > 0), '390 low phone budget with rocks: ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris + ' (' + r.rd + ' rocks)').join(', ') + ' (≤31 calls, ≤97k tris)');
+    ok(log.length === 0, 'rocks: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
