@@ -201,7 +201,15 @@ export function buildTerrain(sample, quality, river) {
     return hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
   }
 
-  const mat = new THREE.ShaderMaterial({
+  const mat = makeTerrainMaterial(river);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.matrixAutoUpdate = false;
+  return { mesh, ground, heights, NX, NZ };
+}
+
+// the cel-shaded terrain material (shared by the procedural mesh and the streamed DEM chunks)
+export function makeTerrainMaterial(river) {
+  return new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: SUN }, uFog: { value: FOG_COLOR }, uFogD: { value: FOG_DENSITY }, uTime: { value: 0 },
       uRiver: { value: makeRiverTexture(river) }, uRiverZ: { value: new THREE.Vector2(RIVER_TEX_Z0, RIVER_TEX_Z1) },
@@ -264,9 +272,6 @@ export function buildTerrain(sample, quality, river) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.matrixAutoUpdate = false;
-  return { mesh, ground, heights, NX, NZ };
 }
 
 // ---------- Cel-shaded tree clumps (instanced) ----------
@@ -278,8 +283,8 @@ export function makeToonGradient() {
   return tex;
 }
 
-export function buildTrees(ground, quality, gradientMap, river = null) {
-  const COUNT = quality === 'high' ? 700 : 222; // low: 70 fewer clumps pays for the seven banyans (see README budget)
+export function buildTrees(ground, quality, gradientMap, river = null, opts = {}) {
+  const COUNT = opts.count || (quality === 'high' ? 700 : 222); // low: 70 fewer clumps pays for the seven banyans (see README budget)
   const geo = new THREE.IcosahedronGeometry(1, 1);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const outMat = new THREE.MeshBasicMaterial({ color: 0x173b33, side: THREE.BackSide });
@@ -305,17 +310,19 @@ export function buildTrees(ground, quality, gradientMap, river = null) {
   let placed = 0, tries = 0;
   while (placed < COUNT && tries < COUNT * 60) {
     tries++;
-    const lx = -150 + n.rnd() * 300, lz = -230 + n.rnd() * 285; // layout units
-    const x = lx * WORLD_SCALE, z = lz * WORLD_SCALE;
+    let lx = -150 + n.rnd() * 300, lz = -230 + n.rnd() * 285; // layout units
+    let x = lx * WORLD_SCALE, z = lz * WORLD_SCALE;
+    if (opts.samplePoint) { [x, z] = opts.samplePoint(n.rnd); lx = x / WORLD_SCALE; lz = z / WORLD_SCALE; }
     const h = ground(x, z);
-    if (h < 2.8 || h > 750) continue;
+    if (h < 2.8 || h > (opts.maxH || 750)) continue;
+    if (opts.avoid && opts.avoid(x, z)) continue;
     const e = 3;
     const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e), gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e);
     const sl = Math.hypot(gx, gz);
     if (sl > 1.1) continue;
     const dens = n.fbm(lx * 0.03, lz * 0.03, 2) + 0.15 - sl * 0.25;
     if (n.rnd() > dens + 0.35) continue;
-    const rx = river ? x - river.riverX(z) : x;
+    const rx = river ? x - river.riverX(z) : opts.samplePoint ? 1e9 : x;
     if (river && river.edgeDist(x, z) < 9) continue;           // keep trees out of the river and off its banks
     if (Math.abs(rx) < 22 && z > -880) continue; // keep the valley-floor trail open
     if (Math.abs(rx) < 60 && z > -880 && n.rnd() < 0.6) continue;
@@ -428,8 +435,8 @@ export function buildClouds(seed = 3) {
 }
 
 // ---------- Sea: teal gradient, shallow turquoise, foam, silver glints ----------
-export function buildSea(ground) {
-  const R = 256, { x0, x1, z0, z1 } = BOUNDS;
+export function buildSea(ground, bounds = BOUNDS) {
+  const R = 256, { x0, x1, z0, z1 } = bounds;
   const data = new Uint8Array(R * R * 4);
   for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) {
     const x = x0 + (i + 0.5) / R * (x1 - x0), z = z0 + (j + 0.5) / R * (z1 - z0);

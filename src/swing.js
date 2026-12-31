@@ -66,11 +66,13 @@ const UP = new THREE.Vector3(0, 1, 0);
 export function planSwings(river, ground, waterAt, picks = [{ z: -160, side: 1 }, { z: -470, side: -1 }, { z: -660, side: 1 }]) {
   const sites = [];
   for (const pk of picks) {
-    const b = river.basins.find((q) => q.z === pk.z); if (!b) continue;
+    if (pk.limit && sites.length >= pk.limit) break;
+    const b = pk.basin || river.basins.find((q) => q.z === pk.z); if (!b) continue;
     const W = b.level;
-    const dxdz = (river.riverX(b.z + 2) - river.riverX(b.z - 2)) / 4, tl = Math.hypot(dxdz, 1);
+    // river direction: from the procedural centreline, or given directly (real stream data)
+    const t = pk.t || (() => { const dxdz = (river.riverX(b.z + 2) - river.riverX(b.z - 2)) / 4, tl = Math.hypot(dxdz, 1); return { x: dxdz / tl, z: 1 / tl }; })();
     // u: horizontal, across the river, from the launch bank toward the far bank
-    const u = { x: -pk.side * (1 / tl), z: pk.side * (dxdz / tl) };
+    const u = { x: -pk.side * t.z, z: pk.side * t.x };
     const c = { x: b.x, z: b.z };
     const P = (o) => ({ x: c.x + u.x * o, z: c.z + u.z * o });   // o < 0: launch side
     // launch deck: first dry spot standing clearly above the water, scanning out from the pool
@@ -87,8 +89,11 @@ export function planSwings(river, ground, waterAt, picks = [{ z: -160, side: 1 }
     const A = new THREE.Vector3(c.x + u.x * aOff, Ay, c.z + u.z * aOff);
     const theta0 = -Math.asin(Math.min(0.99, dh / ROPE_L));
     // trunk stands beside the deck (upstream), leaving the ladder side open to walk up to
-    const vv = { x: -u.z, z: u.x }, vs = vv.z >= 0 ? -1 : 1;
-    const trunkP = { x: deckP.x - u.x * 0.8 + vv.x * vs * 4.6, z: deckP.z - u.z * 0.8 + vv.z * vs * 4.6 }, trunkG = ground(trunkP.x, trunkP.z);
+    const vv = { x: -u.z, z: u.x }; let vs = vv.z >= 0 ? -1 : 1;
+    const trunkAt = (vs) => ({ x: deckP.x - u.x * 0.8 + vv.x * vs * 4.6, z: deckP.z - u.z * 0.8 + vv.z * vs * 4.6 });
+    // real terrain: keep the deck and the trunk off the trail (pk.clear says whether a spot leaves it walkable)
+    if (pk.clear) { if (!pk.clear(deckP.x, deckP.z, 2.2)) continue; if (!pk.clear(trunkAt(vs).x, trunkAt(vs).z, 3.4)) { vs = -vs; if (!pk.clear(trunkAt(vs).x, trunkAt(vs).z, 3.4)) continue; } }
+    const trunkP = trunkAt(vs), trunkG = ground(trunkP.x, trunkP.z);
     sites.push({ id: 'swing' + sites.length, pool: { x: c.x, z: c.z, r: b.r, level: W, depth: b.depth }, side: pk.side, u, W, D, farEdge: F,
       deck: { x: deckP.x, z: deckP.z, ground: deckG, top: deckTop }, anchor: A, theta0, aOff, vv: { x: vv.x * vs, z: vv.z * vs },
       trunk: { x: trunkP.x, z: trunkP.z, ground: trunkG },
@@ -152,7 +157,7 @@ export function buildSwings(sites, gradientMap, env = {}) {
     }
   }
   // scattered valley banyans (LOD: no vines at low quality, fewer roots and canopy blobs)
-  const extra = river && ground ? planBanyans(river, ground) : [];
+  const extra = env.banyans || (river && ground ? planBanyans(river, ground) : []);
   for (const b of extra) { const bt = banyanParts({ x: b.x, z: b.z, ground, seed: b.seed, hero: false, detail: quality, dry }); parts.push(...bt.parts); obstacles.push(...bt.obstacles); }
   // ropes live in the same merged mesh (their vertices are rewritten each frame) so they get the ink outline for free.
   // A thick tan rope with a stopper knot and a frayed tassel, built at its true length (top at the anchor, -y down).

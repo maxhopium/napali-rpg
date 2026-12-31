@@ -1,7 +1,7 @@
 # Nāpali · Hanakāpīʻai Valley (v0.4 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
-Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a 91 m waterfall) and a
+Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a waterfall) and a
 light RPG layer (stamina, three skills, trail markers and a ridge lookout), plus rope swings hanging from
 banyan trees over the river pools. Everything is generated in code and shaders. There are no downloaded
 models, textures, HDRIs, fonts or audio. The only library is Three.js r171 (0.171.0, MIT), vendored in
@@ -89,7 +89,7 @@ lookout +40), once each; collected cairns turn gold. At the lookout you see:
 
 ## River, pools and waterfalls
 
-The river is real water now, not paint on the ground. It runs from a 91 m waterfall at the valley head
+The river is real water now, not paint on the ground. It runs from a waterfall at the valley head
 down a carved channel to the beach and into the sea.
 
 - **Water surface.** A ribbon mesh follows the channel, cel-shaded like the sea: it shows the pale bed through very
@@ -103,7 +103,7 @@ down a carved channel to the beach and into the sea.
   sea. A downstream current pushes you along: 0.45 m/s in the channel, 1 m/s in the riffle below each cascade
   and 0.12 m/s in the pools, at full strength once you float. The sea swim range limit applies only to the sea.
 - **Pools and falls.** Three swimmable pools (2.3–3.4 m deep) and two smaller basins step down the valley.
-  Each step has a cascade 1.5–3 m high, with boulders and spray. The plunge pool sits at the foot of a 91 m cliff, with a
+  Each step has a cascade 1.5–3 m high, with boulders and spray. The plunge pool sits at the foot of a tall cliff, with a
   cel-shaded falling sheet (scrolling streaks, ragged edges, white spray at the foot), painted mist billboards and a
   foam ring. Hanakāpīʻai Falls is about 300 ft (91 m) high (Wikipedia, "Hanakāpīʻai Falls", looked up
   Dec 30, 2026), so the falls are full height. Only the valley *length* is compressed (see below), so the falls
@@ -175,7 +175,7 @@ How the model compares (layout drawn at 1/5 scale and multiplied by `WORLD_SCALE
 - Ridge tops within about 250 m of the shoreline reach up to about 520 m, above the 240 m trail-climb
   minimum (the tallest is about 300× the hiker). Inland crests rise to about 850 m, under the 1,200 m real maximum.
 - Valley floor: under 1 m just behind the beach, about 7 m 100 m inland, about 115 m at the plunge pool, with a
-  91 m cliff behind it (real: about 232 m of trail climb from the beach to the falls).
+  tall cliff behind it (real: about 232 m of trail climb from the beach to the falls).
 - Valley length from beach to headwall: about 1.1 km. That is **shorter than the real ~3.2 km**, compressed
   to keep the phone budget; heights and the hiker stay at real scale.
 - Ridge-to-ridge spacing of 850 m and about 100 m of sand across the mouth are design values, not sourced ones.
@@ -233,3 +233,45 @@ node shots.js && node shots.js --clip && node shots.js --rope && node shots.js -
 Defaults: `PLAYWRIGHT_CORE=/workspace/payrank-x-shots/node_modules/playwright-core`, `CHROME=/usr/bin/google-chrome`,
 `BASE=http://127.0.0.1:8737/index.html`. Headless runs use SwiftShader (software WebGL), so fps there is far
 below a real phone GPU. Use the draw-call and triangle counts as the phone-class proxy.
+
+
+## v0.5: the real Hanakāpīʻai valley, 1:1 from lidar (default)
+
+The game now loads the real valley by default: a 3.6 × 3.6 km heightmap from the USGS 3DEP 1 m lidar DEM
+(Kauaʻi 2019, NAVD88), with the coastline, beach, stream, trails, falls and crossings from OpenStreetMap.
+`?terrain=procedural` brings back the hand-built v0.4 valley (all the v0.2–v0.4 tests run on it).
+
+**Falls height.** Wikipedia and the OSM `height` tag say 91 m. The lidar shows a 144–186 m drop at the OSM falls node,
+so the game trusts the terrain: the falls sit at the OSM node, the plunge pool at the lidar pool level (~189.5 m), and the
+drop is sized from the terrain (lip ~334 m, drop ~145 m in game).
+
+### Data format (`data/dem/`)
+| File | What |
+|---|---|
+| `heightmap.json` | grid size, metres per pixel, extent, NW corner (UTM 4N E436700 N2456500), height decoding |
+| `heightmap-16bit.png` | 3600 × 3600, 1 m/px, 16-bit grayscale (12.4 MB), used on `quality=high` |
+| `heightmap-16bit-1024.png` / `-512.png` | downsampled 3.52 m/px and 7.03 m/px versions; 1024 is the phone default |
+| `heightmap-fill-mask.png` | where lidar gaps were filled (from the USGS 1/3 arc-second DEM) and the synthetic ocean ramp |
+| `features.json` | coastline, beach polygon, stream, trails, falls node, ford / stepping-stone nodes, in local metres |
+| `measurements.md` | the reference measurements the tests check against |
+
+Height in metres = pixel value × 0.02 − 40 (sea level 0). World frame = local frame: x east and z south from the NW
+corner, y up; pixel (row r, col c) has its centre at ((c + 0.5)·mpp, (r + 0.5)·mpp). PNGs are decoded in the browser
+(`src/png16.js`: chunk parse, `DecompressionStream('deflate')`, row filters 0–4, 16-bit big-endian).
+URL flags: `?dem=full|1024|512` picks a file, `?demdir=` points at another folder with the same files.
+
+**Dropping in another valley:** export the same five files (16-bit PNG with the same decoding, `heightmap.json` with
+the grid and mpp, `features.json` with the same keys in local metres) into a folder and open `?demdir=that/folder/`.
+
+### How it is built (`src/dem.js`)
+- Physics lattice: 2 m on high, the map pixel on low. `ground()` interpolates on the same triangles the nearest LOD draws.
+- Stream: OSM line snapped to the lidar thalweg, monotone water level, 9 m wide channel carved in; pools every
+  150–260 m on flat reaches (kept clear of the trail) and a plunge pool at the falls.
+- Trail bench: the 1–3.5 m lattice blurs switchbacks into steep faces, so a ~4.5 m tread is cut along each trail at a
+  smoothed profile. Stream crossings are shallow fords with boulder-hop lines.
+- Terrain: quadtree LOD in one pooled buffer (one draw call), streamed around the hiker every 12 m, skirts sized to the
+  largest LOD step on each edge so there are no cracks.
+- Trail content, about every 40–50 m: rope swings on real pools (4 high / 3 phone), pools, boulder hops and fords,
+  slide slopes, cairns, the fishing-pole uncle and the potluck aunty (idle figures, no dialogue), a falls viewpoint.
+
+`node shots.js --dem` saves `shots/topo-compare.png`, `shots/beach-390.png` and `shots/falls-far.png`.

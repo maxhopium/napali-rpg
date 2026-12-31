@@ -1,4 +1,4 @@
-// Saves the QA screenshots and clips. node shots.js [--clip | --rope | --rope-clip | --combo | --combo-clip]
+// Saves the QA screenshots and clips. node shots.js [--dem | --clip | --rope | --rope-clip | --combo | --combo-clip]
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
 const fs = require('fs'); const { execSync } = require('child_process');
 const BASE = process.env.BASE || 'http://127.0.0.1:8737/index.html';
@@ -10,13 +10,30 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
     const page = await ctx.newPage(); const errs = [];
     page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.text()); });
     page.on('pageerror', (e) => errs.push(e.message));
-    await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0);
+    if (!/terrain=/.test(q) && !process.argv.includes('--dem')) q += (q.includes('?') ? '&' : '?') + 'terrain=procedural';
+    await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     return { ctx, page, errs };
   };
   const walk = (page, sec, v = { f: 1, s: 0 }) => page.evaluate(([sec, v]) => { window.__game.setVirtualInput(v); window.__game.advance(1 / 30, Math.round(sec * 30)); window.__game.setVirtualInput(null); window.__game.advance(1 / 30, 8); }, [sec, v]);
   // rope swing helpers: stand at the deck, grab, swing, let go at the sweet spot
   const ROPE = process.argv.includes('--rope') || process.argv.includes('--rope-clip');
   // v0.4 combo shots: swing release -> run -> running slide -> slide dive, combo climbing
+  if (process.argv.includes('--dem')) {
+    // v0.5 real valley: top-down vs the topo map, the beach on a phone, the falls from down-valley
+    const TOPO = process.env.TOPO || '/workspace/napali-rpg-data/topo-map.png';
+    { const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&reset=1&quality=high');
+      const url = await page.evaluate(() => window.__game.dem.topDown(1024));
+      fs.writeFileSync('shots/.topdown.png', Buffer.from(url.split(',')[1], 'base64'));
+      execSync('ffmpeg -y -loglevel error -i shots/.topdown.png -i ' + JSON.stringify(TOPO) + ' -filter_complex "[0]scale=900:900[a];[1]scale=900:900[b];[a][b]hstack" shots/topo-compare.png');
+      fs.unlinkSync('shots/.topdown.png'); console.log('topo-compare.png', errs.length, 'errors'); await ctx.close(); }
+    { const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1&quality=low');
+      await page.evaluate(() => { const g = window.__game, d = g.dem, p = d.trailPoint(3), q = d.beachPt; g.teleport(p.x, p.z); g.cam.yaw = Math.atan2(q.x - p.x, q.z - p.z); g.cam.pitch = 0.2; g.advance(1 / 30, 30); });
+      await page.waitForTimeout(500); await page.screenshot({ path: 'shots/beach-390.png' }); console.log('beach-390.png', errs.length, 'errors'); await ctx.close(); }
+    { const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&reset=1&quality=high');
+      await page.evaluate(() => { const g = window.__game, d = g.dem, k = d.trailN - 60, p = d.trailPoint(k); g.teleport(p.x, p.z); g.cam.yaw = Math.atan2(d.falls.x - p.x, d.falls.z - p.z); g.cam.pitch = -0.25; g.advance(1 / 30, 30); });
+      await page.waitForTimeout(500); await page.screenshot({ path: 'shots/falls-far.png' }); console.log('falls-far.png', errs.length, 'errors'); await ctx.close(); }
+    await browser.close(); return;
+  }
   if (process.argv.includes('--lookup')) {
     // v0.4.1: tilted up from under the first swing banyan, cliffs + canopy + sky
     for (const [w, h, mobile, name] of [[1280, 800, false, 'look-up-1280.png'], [390, 844, true, 'look-up-390.png']]) {

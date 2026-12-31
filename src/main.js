@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient } from './world.js';
+import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
+import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
 import { planTrail, buildMarkers } from './trail.js';
 import { buildRiver, makeWaterQuery } from './river.js';
@@ -38,35 +39,85 @@ scene.add(sun);
 scene.add(new THREE.HemisphereLight(0xc4ecff, 0x3d6b45, 1.1));
 
 // ---------- world ----------
-const sample = makeHeightFn(seed);
-const riverPlan = sample.river;
-const terrain = buildTerrain((x, z) => sample(x, z), quality, riverPlan);
+// Default: the real 1:1 valley from the USGS lidar heightmap + OSM features in data/dem/ (streamed LOD chunks).
+// ?terrain=procedural keeps the original hand-built valley; ?dem=1024|512|full picks the heightmap resolution.
+const terrainMode = params.get('terrain') === 'procedural' ? 'procedural' : 'dem';
+let demData = null, demW = null;
+if (terrainMode === 'dem') {
+  try { demData = await loadDem(params.get('demdir') || 'data/dem/', quality, params.get('dem')); demW = makeDemWorld(demData, quality); }
+  catch (e) { console.info('DEM terrain unavailable, using the procedural valley: ' + e.message); demW = null; }
+}
+const DEM = !!demW;
+const WB = DEM ? demW.bounds : BOUNDS;
+const sample = DEM ? null : makeHeightFn(seed);
+const riverPlan = DEM ? null : sample.river;
+let demTerrain = null, terrain;
+if (DEM) { demTerrain = new DemTerrain(demW, quality, makeTerrainMaterial(null)); terrain = { mesh: demTerrain.mesh, ground: demW.ground }; }
+else terrain = buildTerrain((x, z) => sample(x, z), quality, riverPlan);
 scene.add(terrain.mesh);
 const ground = terrain.ground;
 const grad = makeToonGradient();
-const trees = buildTrees(ground, quality, grad, riverPlan); scene.add(trees);
-const waterAt = makeWaterQuery(riverPlan, ground);
-const river = buildRiver(riverPlan, ground, quality); scene.add(river.group);
-const sea = buildSea(ground); scene.add(sea);
+const waterAt = DEM ? demW.waterAt : makeWaterQuery(riverPlan, ground);
+const acts = DEM ? planActivities(demW) : null;
+let trees;
+if (DEM) {
+  // forest clumps: denser near the trail, kept off the trail, the stream, the beach and the activity spots
+  const tr = demW.trail, ext = demW.extent;
+  trees = buildTrees(ground, quality, grad, null, {
+    maxH: 1300, count: quality === 'high' ? 420 : 150,
+    samplePoint: (rnd) => { if (rnd() < 0.7) { const k = Math.floor(rnd() * tr.TX.length), a = rnd() * 6.283, r = 8 + rnd() * 170; return [tr.TX[k] + Math.cos(a) * r, tr.TZ[k] + Math.sin(a) * r]; } return [rnd() * ext, rnd() * ext]; },
+    avoid: (x, z) => !!demW.stream.nearest(x, z, 11) || !!tr.nearest(x, z, 6) || acts.list.some((a) => Math.abs(a.x - x) < 9 && Math.abs(a.z - z) < 9) || demW.pools.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 18),
+  });
+} else trees = buildTrees(ground, quality, grad, riverPlan);
+scene.add(trees);
+let river;
+if (DEM) {
+  const water = buildDemWater(demW), path = buildTrailRibbon(demW, quality === 'high' ? 1 : 2), props = buildProps(demW, acts.list, grad);
+  const group = new THREE.Group(); group.add(water.mesh); group.add(path.mesh); group.add(props.group);
+  river = { group, rocks: demW.rocks, meshes: { splash: { visible: false } }, water, path, props,
+    info: { mode: 'dem', pools: demW.pools.length, falls: demW.falls, crossings: demW.crossings.length },
+    update(t) { water.mesh.material.uniforms.uTime.value = t; } };
+} else river = buildRiver(riverPlan, ground, quality);
+scene.add(river.group);
+const sea = buildSea(ground, DEM ? { x0: 0, x1: demW.extent, z0: 0, z1: demW.extent } : BOUNDS); scene.add(sea);
 const sky = buildSky(); scene.add(sky);
 const clouds = buildClouds(seed + 2); scene.add(clouds);
+if (DEM) clouds.position.set(demW.extent / 2, 0, demW.extent / 2);
 
 const charMesh = buildCharacter(grad); scene.add(charMesh);
-const player = new Player(charMesh, ground, BOUNDS);
-// spawn partway down-valley on the floor, with the beach ~100 m ahead
-function valleyX(z) { return riverPlan.riverX(z); }
+const player = new Player(charMesh, ground, WB);
+// procedural: spawn partway down-valley; DEM: at the beach end of the Hanakāpīʻai Trail, facing inland
+function valleyX(z) {
+  if (!DEM) return riverPlan.riverX(z);
+  const S = demW.stream; let best = 0, bd = Infinity; for (let k = 0; k < S.n; k++) { const d = Math.abs(S.SZ[k] - z); if (d < bd) { bd = d; best = k; } } return S.SX[best];
+}
 player.waterAt = waterAt;
-const SPAWN = { x: valleyX(120) + 16, z: 120 };
+const SPAWN = DEM ? (() => { const t = demW.trail; for (let k = 6; k < 80; k++) if (waterAt(t.TX[k], t.TZ[k]).depth === 0) return { x: t.TX[k], z: t.TZ[k] }; return { x: t.TX[0], z: t.TZ[0] }; })() : { x: valleyX(120) + 16, z: 120 };
 player.spawn(SPAWN.x, SPAWN.z);
+if (DEM) demTerrain.update(SPAWN.x, SPAWN.z, true);
 
 // ---------- rope swings over the river pools ----------
-const swingSites = planSwings(riverPlan, ground, waterAt);
-const swingBuilt = buildSwings(swingSites, grad, { ground, waterAt, river: riverPlan, quality }); scene.add(swingBuilt.group);
+function demSwingPicks() {
+  const picks = [], S = demW.stream, maxN = quality === 'high' ? 4 : 3;
+  const cands = demW.pools.filter((p) => p.kind === 'pool' && p.r >= 9).map((p) => ({ p, a: demW.trail.arc(p.x, p.z, 140) })).filter((q) => q.a).sort((a, b) => a.a.d - b.a.d);
+  // a spot is clear when its obstacle circle (r) stays 1.6 m off every trail tread
+  const clear = (x, z, r) => demW.trails.every((tr) => tr.pts.every(([px, pz]) => Math.hypot(px - x, pz - z) > r + 1.6));
+  for (const { p } of cands) {
+    const k = p.k, tx = S.SX[Math.min(S.n - 1, k + 3)] - S.SX[Math.max(0, k - 3)], tz = S.SZ[Math.min(S.n - 1, k + 3)] - S.SZ[Math.max(0, k - 3)], tl = Math.hypot(tx, tz) || 1, t = { x: tx / tl, z: tz / tl };
+    const nt = demW.trail.nearest(p.x, p.z, 400), toT = nt ? { x: nt.x - p.x, z: nt.z - p.z } : { x: 1, z: 0 };
+    const side = Math.sign(t.z * toT.x - t.x * toT.z) || 1; // launch deck on the trail side
+    picks.push({ basin: { x: p.x, z: p.z, r: p.r, level: p.level, depth: p.depth }, t, side, clear, limit: maxN });
+  }
+  return picks;
+}
+const swingSites = DEM ? planSwings(null, ground, waterAt, demSwingPicks()) : planSwings(riverPlan, ground, waterAt);
+const swingBuilt = buildSwings(swingSites, grad, { ground, waterAt, river: riverPlan, quality, banyans: DEM ? [] : undefined }); scene.add(swingBuilt.group);
+if (DEM) for (const s of swingSites) { const a = acts.list.find((q) => q.pool && Math.hypot(q.pool.x - s.pool.x, q.pool.z - s.pool.z) < 1); if (a) a.kind = 'swing'; }
 const swings = new Swings(swingSites, swingBuilt, player, waterAt, riverPlan);
 let actionQueued = false, jumpQueued = false, slideQueued = false, jumpTouch = false;
 
 // ---------- movement moves, combo and juice ----------
-const moves = new Moves(player, waterAt, BOUNDS);
+const moves = new Moves(player, waterAt, WB);
 const combo = new Combo();
 const dust = new Particles({ count: 96, color: '#e4cf9f', rim: '#9c8257', gravity: 2.5, drag: 2.2, size: 0.45 });
 const spray = new Particles({ count: 128, color: '#ffffff', rim: '#9fe3ea', gravity: 9.8, drag: 0.8, size: 0.26 });
@@ -76,7 +127,8 @@ const kick = new CamKick(camera);
 const MOVE_XP = { dive: 4, slide: 3, slidejump: 2, miss: 2 };
 
 // ---------- trail markers + lookout ----------
-const trailPlan = planTrail(ground, SPAWN, undefined, waterAt);
+const trailPlan = DEM ? { markers: acts.list.filter((a) => a.kind === 'cairn').map((a) => ({ x: a.x, z: a.z, kind: 'cairn' })), isReachable: () => true, reachable: null }
+  : planTrail(ground, SPAWN, undefined, waterAt);
 const markers = trailPlan.markers.map((mk, i) => ({ ...mk, id: mk.kind + i, done: false }));
 const trail = buildMarkers(ground, markers, grad, river.rocks); scene.add(trail.group);
 const MARKER_XP = { cairn: 25, lookout: 40 };
@@ -406,6 +458,7 @@ function step(dt, draw = true) {
   updateJumpLabel();
   updatePrompt();
   updateMarkers(dt);
+  if (demTerrain) demTerrain.update(player.pos.x, player.pos.z);
   placeCamera(dt, false);
   trail.update(dt, time);
   const pw = player.water;
@@ -449,6 +502,43 @@ placeCamera(0, true);
 if (!manual) requestAnimationFrame((t) => { last = t; frame(t); });
 else step(1 / 30);
 
+// DEM test hooks: decode values, chunk streaming, seams, measurements, activities, top-down view
+function demHooks() {
+  const t = demW.trail;
+  return {
+    file: demData.file, width: demData.width, mpp: demData.mpp, extent: demW.extent, s0: demW.s0, lattice: demW.NL,
+    rawAt(r, c) { return demData.raw[r * demData.width + c]; },
+    elevAt(r, c) { return demData.elev[r * demData.width + c]; },
+    demAt: demW.demAt, groundAt: demW.ground, rawGround(x, z) { const i = Math.round(x / demW.s0), j = Math.round(z / demW.s0); return demW.raw[j * demW.NL + i]; },
+    get chunks() { return { leaves: demTerrain.order.length, max: demTerrain.maxLeaves, slots: demTerrain.SLOTS, loads: demTerrain.loads, unloads: demTerrain.unloads, updates: demTerrain.updates, G: demTerrain.G, levels: demTerrain.K + 1, tris: demTerrain.order.length * demTerrain.I / 3 }; },
+    seams() { return demTerrain.seamReport(); },
+    beach() { return demW.measureBeach(); },
+    falls: { x: demW.falls.x, z: demW.falls.z, drop: demW.falls.drop, lip: demW.falls.lip, base: demW.falls.base, osm: demW.falls.osmHeight },
+    pools: demW.pools.map((p) => ({ x: p.x, z: p.z, r: p.r, level: p.level, depth: p.depth, kind: p.kind, s: p.s })),
+    crossings: demW.crossings.map((c) => ({ x: c.x, z: c.z, kind: c.kind })),
+    activities: acts.list.map((a) => ({ kind: a.kind, x: a.x, z: a.z, s: a.s, off: a.off })), maxGap: acts.maxGap, maxGapAt: acts.maxGapAt,
+    trailLength: t.length, trailPoint(i) { i = Math.max(0, Math.min(t.TX.length - 1, i)); return { x: t.TX[i], z: t.TZ[i], s: t.TS[i] }; }, trailN: t.TX.length,
+    trailArc(x, z) { return t.arc(x, z, 200); },
+    beachPt: demW.beachPt, fallsPt: { x: demW.fallsPt.x, z: demW.fallsPt.z },
+    stream: { n: demW.stream.n },
+    topDown(px = 1024) {
+      const e = demW.extent, oc = new THREE.OrthographicCamera(0, e, 0, -e, 1, 5000);
+      oc.position.set(0, 3000, 0); oc.up.set(0, 0, -1); oc.lookAt(0, 0, 0);
+      // left = west (x 0), top = north (z 0): map x -> screen x, z -> screen y downward
+      oc.left = 0; oc.right = e; oc.top = 0; oc.bottom = -e; oc.position.set(0, 3000, 0); oc.updateProjectionMatrix();
+      const fog = scene.fog; scene.fog = null; const fd = terrain.mesh.material.uniforms.uFogD.value; terrain.mesh.material.uniforms.uFogD.value = 0;
+      const wf = river.water.mesh.material.uniforms.uFogD.value; river.water.mesh.material.uniforms.uFogD.value = 0;
+      const old = demTerrain.split; demTerrain.split = 0.6; demTerrain.update(e / 2, e / 2, true);
+      sky.visible = false; clouds.visible = false; charMesh.visible = false;
+      renderer.setSize(px, px, false); renderer.render(scene, oc);
+      const url = canvas.toDataURL('image/png');
+      scene.fog = fog; terrain.mesh.material.uniforms.uFogD.value = fd; river.water.mesh.material.uniforms.uFogD.value = wf; demTerrain.split = old;
+      sky.visible = true; clouds.visible = true; charMesh.visible = true; resize(); demTerrain.update(player.pos.x, player.pos.z, true);
+      return url;
+    },
+  };
+}
+
 // hooks for the automated tests and clip capture
 window.__game = {
   quality,
@@ -476,8 +566,10 @@ window.__game = {
   get hikerWater() { return { ...player.water }; },
   get speed() { return player.speed; },
   river: river.info,
-  riverPlan: { zStart: riverPlan.zStart, zEnd: riverPlan.zEnd, zMouth: riverPlan.zMouth, basins: riverPlan.basins.map((b) => ({ ...b })) },
+  riverPlan: DEM ? null : { zStart: riverPlan.zStart, zEnd: riverPlan.zEnd, zMouth: riverPlan.zMouth, basins: riverPlan.basins.map((b) => ({ ...b })) },
   level(z) { return riverPlan.level(z); },
+  terrainMode: DEM ? 'dem' : 'procedural',
+  dem: DEM ? demHooks() : null,
   reachable(x, z) { return trailPlan.isReachable(x, z); },
   get splashVisible() { return river.meshes.splash.visible; },
   // standing height of the hiker's body (outline hulls excluded)

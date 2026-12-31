@@ -1,0 +1,87 @@
+{
+  "description": "Square terrain heightmap of Hanakapiʻai Valley, 1:1 metre scale, no vertical exaggeration.",
+  "grid_size": [
+    3600,
+    3600
+  ],
+  "metres_per_pixel": 1.0,
+  "crs": "NAD83 / UTM zone 4N (EPSG:26904), metres. Pixel grid aligned to UTM; row 0 is the north edge, column 0 is the west edge.",
+  "origin_northwest_corner": {
+    "utm_easting": 436700.0,
+    "utm_northing": 2456500.0,
+    "latlon": [
+      22.2127102,
+      -159.6141656
+    ]
+  },
+  "corners_latlon": {
+    "nw": [
+      22.2127102,
+      -159.6141656
+    ],
+    "ne": [
+      22.2128383,
+      -159.5792385
+    ],
+    "sw": [
+      22.1801884,
+      -159.6140242
+    ],
+    "se": [
+      22.1803163,
+      -159.5791051
+    ]
+  },
+  "pixel_center_note": "Pixel (row r, col c) is centred at easting X0+c+0.5, northing Y1-r-0.5.",
+  "encoding": {
+    "dtype": "uint16 grayscale PNG",
+    "elevation_m": "value * 0.020 + (-40.0)",
+    "scale_m_per_unit": 0.02,
+    "offset_m": -40.0
+  },
+  "min_elevation_m": -30.0,
+  "max_elevation_m": 1151.873,
+  "min_land_elevation_m_1m_lidar": -0.557,
+  "vertical_exaggeration": 1.0,
+  "sources": {
+    "primary": "USGS 3DEP 1 m lidar DEM, project HI_FEMAR9Kauai_2019_D19, published 2026-03-24, vertical datum NAVD88",
+    "primary_urls": [
+      "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/HI_FEMAR9Kauai_2019_D19/TIFF/USGS_1M_4_x43y246_HI_FEMAR9Kauai_2019_D19.tif",
+      "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/HI_FEMAR9Kauai_2019_D19/TIFF/USGS_1M_4_x44y246_HI_FEMAR9Kauai_2019_D19.tif"
+    ],
+    "gap_fill": "USGS 1/3 arc-second DEM (about 10 m), n23w160, 20260324: https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/historical/n23w160/USGS_13_n23w160_20260324.tif ; bilinearly resampled to 1 m and shifted by -1.24 m (median 10 m minus 1 m difference on cells where both exist)",
+    "ocean": "SYNTHETIC: the lidar has no data over the ocean. Ocean cells are a ramp of -1 m per 20 m of distance from the shore, capped at -30 m. Not measured bathymetry."
+  },
+  "fill_mask": {
+    "file": "heightmap-fill-mask.png",
+    "values": {
+      "0": "original 1 m lidar",
+      "1": "inland lidar gap filled from 10 m DEM",
+      "2": "ocean, synthetic ramp"
+    },
+    "counts": {
+      "lidar": 10093030,
+      "gap_filled": 1355468,
+      "ocean_synthetic": 1511502
+    }
+  },
+  "phone_versions": {
+    "heightmap-16bit-1024.png": {
+      "grid_size": [
+        1024,
+        1024
+      ],
+      "metres_per_pixel": 3.515625,
+      "note": "bilinear resample of the 1 m filled DEM; same encoding; same northwest corner and extent (3.5156 m cells)"
+    },
+    "heightmap-16bit-512.png": {
+      "grid_size": [
+        512,
+        512
+      ],
+      "metres_per_pixel": 7.03125,
+      "note": "bilinear resample of the 1 m filled DEM; same encoding; same northwest corner and extent (7.0312 m cells)"
+    }
+  },
+  "threejs_hint": "Load with a 16-bit PNG reader (or draw to canvas and read pixels). height = (value*0.02 - 40) metres. Place vertices so x = column * metres_per_pixel (east), z = row * metres_per_pixel (south), y = height."
+}

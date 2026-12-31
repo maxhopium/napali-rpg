@@ -1,4 +1,4 @@
-// Automated checks for the Nāpali v0.4 prototype.
+// Automated checks for the Nāpali v0.5 prototype.
 // Usage: python3 -m http.server 8737 (in this folder), then: node test.js
 // Needs playwright-core (PLAYWRIGHT_CORE env or the default path below) and Chrome.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
@@ -15,6 +15,8 @@ async function open(browser, w, h, q = '', mobile = false) {
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') log.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', (e) => log.push('pageerror: ' + e.message));
   page.on('requestfailed', (r) => log.push('requestfailed: ' + r.url()));
+  // the v0.2-v0.4 checks run on the hand-built procedural valley; the real lidar valley has its own section below
+  if (!/terrain=/.test(q)) q += (q.includes('?') ? '&' : '?') + 'terrain=procedural';
   await page.goto(BASE + q);
   await page.waitForFunction((n) => window.__game && window.__game.stats.frames > n, q.includes('manual=1') ? 0 : 3, { timeout: 90000 });
   return { ctx, page, log };
@@ -187,7 +189,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(cm.minCam >= 0.3 && cm.minLos > 0, 'camera stays above the terrain against the valley wall (min clearance ' + cm.minCam.toFixed(2) + ' m, min line-of-sight clearance ' + cm.minLos.toFixed(2) + ' m, boom pulled in to ' + cm.minBoom.toFixed(1) + ' m of 25 m)');
     ok(log.length === 0, '0 console errors in the RPG checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
     // reload: progress persists
-    await page.goto(BASE + '?manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0);
+    await page.goto(BASE + '?manual=1&terrain=procedural'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0);
     const per = await G(() => ({ xp: window.__game.skills.Hiking.xp, lv: window.__game.skills.Hiking.lv, done: window.__game.markers.filter((m) => m.done).length }));
     ok(per.done >= 1 && per.xp + per.lv > 1, 'after reload: Hiking Lv ' + per.lv + ', ' + per.xp.toFixed(0) + ' XP, ' + per.done + ' marker(s) still collected');
     await ctx.close();
@@ -595,6 +597,94 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     }
     if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 97000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 97k (v0.2: 26 calls, 94.7k)');
     else ok(inf.calls < 100 && inf.triangles < 300000, 'renderer.info under budget (<100 calls, <300k tris)');
+    await ctx.close();
+  }
+
+  console.log('Real valley (lidar DEM, default terrain)');
+  // decoded pixel values cross-checked with an independent Python PNG decoder (zlib + filters, no imaging library)
+  const PIX = {
+    'heightmap-16bit.png': [[0, 0, 500], [1800, 1200, 22183], [3599, 3599, 24895], [1200, 1800, 7411], [2880, 1980, 11324]],
+    'heightmap-16bit-1024.png': [[0, 0, 500], [512, 341, 22257], [1023, 1023, 24964], [341, 512, 7390], [819, 563, 11348]],
+    'heightmap-16bit-512.png': [[0, 0, 500], [256, 170, 22305], [511, 511, 25078], [170, 256, 7350], [409, 281, 11302]],
+  };
+  const timedWalk = (page, sprint) => page.evaluate((sprint) => {
+    const g = window.__game, d = g.dem, b = d.trailPoint(4); g.teleport(b.x, b.z);
+    const f = d.fallsPt; let i = 4, t = 0, maxT = 4000, path = 0, last = g.pos;
+    while (t < maxT) {
+      // steer like a player: aim a few metres ahead along the trail, and back onto the tread if you drift off it
+      const p = g.pos, a = d.trailArc(p.x, p.z); if (a && a.d < 10) i = Math.max(i, Math.round(a.s / 2));
+      const q = d.trailPoint(Math.min(d.trailN - 1, i + (a && a.d > 2 ? 1 : 3)));
+      if (i >= d.trailN - 20) break; // the last ~40 m of the OSM trail is a boulder scramble at the plunge pool
+      g.cam.yaw = Math.atan2(q.x - p.x, q.z - p.z); // sprint like a player: on straight stretches only, and let go of Shift when tired
+      const q2 = d.trailPoint(Math.min(d.trailN - 1, i + 8)), a1 = Math.atan2(q.x - p.x, q.z - p.z), a2 = Math.atan2(q2.x - q.x, q2.z - q.z);
+      const bend = Math.abs(Math.atan2(Math.sin(a2 - a1), Math.cos(a2 - a1)));
+      g.setVirtualInput({ f: 1, s: 0, sprint: sprint && g.stamina > 25 && bend < 0.4 && (!a || a.d < 1.5) });
+      g.advance(1 / 15, 1, false); t += 1 / 15; const np = g.pos; path += Math.hypot(np.x - last.x, np.z - last.z); last = np;
+    }
+    g.setVirtualInput(null);
+    const p = g.pos; return { t, path, end: Math.hypot(f.x - p.x, f.z - p.z), idx: i, n: d.trailN, stam: g.stamina };
+  }, sprint);
+  for (const [w, h, mobile, q] of [[1280, 800, false, '?manual=1&reset=1&quality=high&terrain=dem'], [390, 844, true, '?manual=1&reset=1&quality=low&terrain=dem']]) {
+    const { ctx, page, log } = await open(browser, w, h, q, mobile);
+    const r = await page.evaluate((PIX) => {
+      const g = window.__game, d = g.dem; if (!d) return { mode: g.terrainMode };
+      const px = (PIX[d.file] || []).map(([r, c, v]) => ({ r, c, v, got: d.rawAt(r, c), m: d.elevAt(r, c) }));
+      // world height at a pixel centre equals the heightmap value there (value * 0.02 - 40 m)
+      const cen = px.map((p) => Math.abs(d.demAt((p.c + 0.5) * d.mpp, (p.r + 0.5) * d.mpp) - (p.v * 0.02 - 40)));
+      // lattice and physics ground vs the heightmap, away from the carved stream / pools
+      let mx = 0, n = 0, sum = 0; for (let k = 0; k < 400; k++) { const x = 60 + (k * 97.3) % (d.extent - 120), z = 60 + (k * 61.7 * 1.3) % (d.extent - 120);
+        if (d.pools.some((p) => Math.hypot(p.x - x, p.z - z) < 40)) continue; const near = d.crossings.some((c) => Math.hypot(c.x - x, c.z - z) < 30); if (near) continue;
+        const e = Math.abs(d.rawGround(x, z) - d.demAt(Math.round(x / d.s0) * d.s0, Math.round(z / d.s0) * d.s0)); mx = Math.max(mx, e); sum += e; n++; }
+      const spot = d.trailPoint(Math.round(d.trailN * 0.5)); g.teleport(spot.x, spot.z); g.advance(1 / 30, 20);
+      const walkY = Math.abs(g.pos.y - d.groundAt(g.pos.x, g.pos.z));
+      g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 60); g.setVirtualInput(null);
+      const walked = { y: Math.abs(g.pos.y - d.groundAt(g.pos.x, g.pos.z)), moved: Math.hypot(g.pos.x - spot.x, g.pos.z - spot.z) };
+      const beach = d.beach(), f = d.fallsPt, falls = Math.hypot(f.x - beach.mid[0], f.z - beach.mid[1]);
+      const c0 = d.chunks, s0 = d.seams();
+      // streaming: teleport to the falls; leaves load/unload, stay bounded by the slot pool, seams stay closed
+      g.teleport(d.falls.base.x, d.falls.base.z - 30); g.advance(1 / 30, 10); const c1 = d.chunks, s1 = d.seams();
+      g.teleport(beach.mid[0], beach.mid[1] + 60); g.advance(1 / 30, 10); const c2 = d.chunks;
+      return { file: d.file, px, cen: Math.max(...cen), mx, mean: sum / n, n, walkY, walked, beach: beach.len, falls, drop: d.falls.drop, lip: d.falls.lip.y, base: d.falls.base.y, maxGap: d.maxGap, maxGapAt: d.maxGapAt, acts: d.activities.length, kinds: d.activities.reduce((a, x) => (a[x.kind] = (a[x.kind] || 0) + 1, a), {}), c0, c1, c2, s0, s1, swings: g.swings.length, trail: d.trailLength };
+    }, PIX);
+    if (!r.file) { ok(false, 'DEM terrain loaded by default (' + JSON.stringify(r) + ')'); await ctx.close(); continue; }
+    const tag = w + ' ' + (mobile ? 'low' : 'high') + ' (' + r.file + ')';
+    ok(r.px.length === 5 && r.px.every((p) => p.got === p.v && Math.abs(p.m - (p.v * 0.02 - 40)) < 1e-3), tag + ': 16-bit decode matches 5 known pixels: ' + r.px.map((p) => '(' + p.r + ',' + p.c + ')=' + p.got + '/' + p.m.toFixed(2) + ' m').join(' '));
+    ok(r.cen < 0.01, tag + ': world height at pixel centres equals the heightmap to float32 precision (max error ' + r.cen.toExponential(1) + ' m)');
+    ok(r.mx < 1e-3 && r.n > 200, tag + ': physics lattice matches the heightmap at ' + r.n + ' nodes away from the stream (max error ' + r.mx.toExponential(1) + ' m)');
+    ok(r.walkY < 0.05 && r.walked.y < 0.05 && r.walked.moved > 2, tag + ': hiker stands and walks on the DEM ground (' + r.walked.moved.toFixed(1) + ' m walked, height error ' + r.walked.y.toFixed(3) + ' m)');
+    ok(Math.abs(r.beach - 232) <= 15, tag + ': sand beach below 5 m measured in game ' + r.beach.toFixed(1) + ' m (lidar 232.2 m, ±15)');
+    ok(Math.abs(r.falls - 2662) <= 50, tag + ': beach shoreline midpoint to falls ' + r.falls.toFixed(1) + ' m (lidar/OSM 2,661.7 m, ±50)');
+    ok(r.drop >= 140 && r.drop <= 190, tag + ': falls drop sized to the terrain: lip ' + r.lip.toFixed(1) + ' m, pool ' + r.base.toFixed(1) + ' m, drop ' + r.drop.toFixed(1) + ' m (lidar 144–186 m)');
+    ok(Math.abs(r.base - 189.5) < 3, tag + ': falls pool level ' + r.base.toFixed(1) + ' m (lidar ~189.5 m)');
+    ok(r.maxGap <= 60, tag + ': ' + r.acts + ' trail activities over ' + r.trail.toFixed(0) + ' m, largest gap ' + r.maxGap.toFixed(1) + ' m at ' + r.maxGapAt.toFixed(0) + ' m (target 40–60) ' + JSON.stringify(r.kinds));
+    ok(r.swings >= 3 && r.kinds.uncle === 1 && r.kinds.aunty === 1 && r.kinds.slide >= 5 && (r.kinds['boulder-hop'] || 0) + (r.kinds.ford || 0) >= 3, tag + ': ' + r.swings + ' rope swings on real stream pools, uncle + aunty, ' + r.kinds.slide + ' slide slopes, ' + ((r.kinds['boulder-hop'] || 0) + (r.kinds.ford || 0)) + ' stream crossings');
+    ok(r.c1.loads > r.c0.loads && r.c1.unloads > 0 && [r.c0, r.c1, r.c2].every((c) => c.leaves <= c.slots), tag + ': chunks stream and stay bounded: ' + r.c0.leaves + ' -> ' + r.c1.leaves + ' -> ' + r.c2.leaves + ' leaves (slots ' + r.c0.slots + '), loads ' + r.c2.loads + ', unloads ' + r.c2.unloads);
+    ok([r.s0, r.s1].every((s) => s.sameMax === 0 && s.uncovered === 0), tag + ': no seams: same-level edges match exactly, ' + r.s0.mixedEdges + '/' + r.s1.mixedEdges + ' LOD-step edges all covered by skirts (largest step ' + Math.max(r.s0.mixedMax, r.s1.mixedMax).toFixed(1) + ' m)');
+    const wk = await timedWalk(page, false), sp = await timedWalk(page, true);
+    console.log('  ' + tag + ': timed beach -> falls along the trail: walk ' + (wk.t / 60).toFixed(1) + ' min (' + wk.path.toFixed(0) + ' m walked, ends ' + wk.end.toFixed(0) + ' m from the falls node), sprint on straight stretches while stamina lasts ' + (sp.t / 60).toFixed(1) + ' min (' + sp.path.toFixed(0) + ' m)');
+    ok(wk.idx >= wk.n - 20 && sp.idx >= sp.n - 20 && sp.t < wk.t && wk.end < 110, tag + ': hiker walks the real trail to its last 40 m, ' + wk.end.toFixed(0) + ' m from the falls node (OSM: 67 m); sprint is faster');
+    const ov = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight);
+    ok(ov, tag + ': no overflow');
+    ok(log.length === 0, tag + ': 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  console.log('Real valley performance (headless Chrome, SwiftShader software WebGL)');
+  for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low&terrain=dem'], [1280, 800, false, '?quality=high&terrain=dem']]) {
+    const { ctx, page, log } = await open(browser, w, h, q, mobile);
+    const rows = [];
+    for (const where of ['beach', 'trail middle', 'falls']) {
+      await page.evaluate((where) => { const g = window.__game, d = g.dem;
+        const p = where === 'beach' ? d.trailPoint(6) : where === 'falls' ? { x: d.falls.base.x, z: d.falls.base.z - 40 } : d.trailPoint(Math.round(d.trailN / 2));
+        g.teleport(p.x, p.z); if (where === 'falls') { g.cam.yaw = Math.atan2(d.falls.x - p.x, d.falls.z - p.z); g.cam.pitch = 0.05; } }, where);
+      await page.keyboard.down('w'); await page.waitForTimeout(800);
+      const f = await avgFps(page, 3000); await page.keyboard.up('w');
+      const inf = await info(page), ch = await page.evaluate(() => window.__game.dem.chunks);
+      rows.push({ where, fps: f.fps, calls: inf.calls, tris: inf.triangles, leaves: ch.leaves });
+      console.log('  ' + w + 'x' + h + ' ' + inf.quality + ' at the ' + where + ': ' + f.fps.toFixed(1) + ' fps (3 s), ' + inf.calls + ' draw calls, ' + inf.triangles + ' triangles, ' + ch.leaves + ' terrain chunks');
+    }
+    if (mobile) ok(rows.every((r) => r.calls <= 33 && r.tris <= 97000), '390 low phone budget held on the real valley (≤33 calls, ≤97k tris): ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris).join(', '));
+    else ok(rows.every((r) => r.calls < 100 && r.tris < 300000), '1280 high under budget on the real valley (<100 calls, <300k tris): ' + rows.map((r) => r.where + ' ' + r.calls + '/' + r.tris).join(', '));
+    ok(log.length === 0, w + ' perf run: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
   }
   await browser.close();
