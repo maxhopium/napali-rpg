@@ -74,7 +74,9 @@ const acts = DEM ? planActivities(demW) : null;
 let trees, jungle = null;
 if (DEM) {
   // v0.8 dense jungle: lidar slope + elevation habitats, instanced and culled (src/jungle.js); replaces the old forest clumps
-  jungle = buildJungle({ demW, ground, waterAt, quality, grad, acts: acts.list, clear: lmPlan ? lmPlan.clear : [] });
+  // v0.11: real land cover (USGS CAH map + Sentinel-2 NDVI) re-weights the mix; ?landcover=0 = the v0.10 lidar-only jungle
+  const landcover = params.get('landcover') === '0' ? null : await fetch('data/landcover.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  jungle = buildJungle({ demW, ground, waterAt, quality, grad, acts: acts.list, clear: lmPlan ? lmPlan.clear : [], landcover });
   trees = jungle.group;
 } else trees = buildTrees(ground, quality, grad, riverPlan);
 scene.add(trees);

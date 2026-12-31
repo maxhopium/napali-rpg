@@ -690,6 +690,14 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(J.pili.n >= 200 && J.pili.bad === 0 && J.sisal.n >= 50 && J.sisal.bad === 0, 'pili grass (' + J.pili.n + ') and sisal (' + J.sisal.n + ') only on high dry ground (> ' + s.hDry + ' m) or cliffs (> 42°)');
     const b = s.bands; ok(b[0].ratio >= 0.5 && b[0].ratio > b[2].ratio && b[2].ratio > b[3].ratio && b[3].ratio <= 0.15, 'density follows slope: ' + b.map((x) => x.band + '° ' + Math.round(x.ratio * 100) + '%').join(', ') + ' of lidar sample points planted');
     ok(s.shells.total >= 100 && (s.shells.kinds.sunrise || 0) > 0 && s.shells.kinds.sunrise < s.shells.total * 0.05 && s.birds.includes('koae') && s.birds.includes('iwa'), 'beach shells at the wet + drift lines (' + s.shells.total + ': ' + Object.entries(s.shells.kinds).map(([k, n]) => k + ' ' + n).join(', ') + '); seabirds koaʻe kea + ʻiwa x' + s.birds.length + ' in one draw');
+    { // v0.11 real land cover (data/landcover.json): the class re-weights each habitat's mix
+      const lc = await page.evaluate(() => { const J = window.__game.jungle, s = J.stats(), B = s.byLC || {}, sum = (t, ks) => ks.reduce((a, k) => a + ((t || {})[k] || 0), 0);
+        const NAT = ['ohia', 'koa', 'lama', 'hapuu', 'ieie', 'ekaha', 'mamaki'], ALI = ['javaplum', 'mango', 'kukui', 'guava', 'strawguava', 'tulip'];
+        const pt = J.lcAt(1800, 1800);
+        return { on: s.landcover, ndvi: s.ndvi, pt, nw: [sum(B.nativeWet, NAT), sum(B.nativeWet, ALI)], af: [sum(B.alienForest, ALI), sum(B.alienForest, NAT)], gv: s.counts.guava, sg: s.counts.strawguava, groups: Object.keys(B).length }; });
+      ok(lc.on && lc.ndvi && lc.pt && lc.pt.code > 0 && lc.groups >= 6, 'real land cover loaded: USGS CAH class + Sentinel-2 NDVI per cell (' + lc.groups + ' groups under the plants; centre cell class ' + (lc.pt && lc.pt.code) + ', NDVI ' + (lc.pt && lc.pt.ndvi !== null ? lc.pt.ndvi.toFixed(2) : '-') + ')');
+      ok(lc.nw[0] > lc.nw[1] && lc.af[0] > lc.af[1] * 2 && lc.gv >= 100 && lc.sg >= 100, 'species follow the map: native wet forest cells grow native trees ' + lc.nw[0] + ' vs alien ' + lc.nw[1] + '; alien forest cells alien ' + lc.af[0] + ' vs native ' + lc.af[1] + '; common guava ' + lc.gv + ', strawberry guava ' + lc.sg);
+    }
     const pk = await page.evaluate(async () => { const g = window.__game, J = g.jungle, out = {};
       const near = (list, p) => list.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
       const m = near(J.ripeMangoes(), J.grove); g.stamina = 40; g.teleport(m.x + 0.8, m.z); g.advance(1 / 30, 12, false);

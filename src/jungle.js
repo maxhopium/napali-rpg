@@ -1,3 +1,4 @@
+// v0.11: species mix + density follow the real USGS land-cover map and Sentinel-2 NDVI (makeLandcover below).
 // v0.8 dense jungle: lidar-placed, habitat-aware, instanced plants with distance + view-cone culling,
 // far impostors, ground bits (java plum stains + fallen fruit, beach shells) and a few soaring seabirds.
 // Everything is stylized in code: one instanced draw per archetype, so the whole jungle is at most 6 draw calls.
@@ -74,6 +75,44 @@ const SMALL = {
   dry: { pili: 8, ground: 1 },
   cliff: { pili: 5 },
 };
+// v0.11 real land cover (data/landcover.json: USGS Carbon Assessment of Hawaiʻi land-cover map, 30 m, + a Sentinel-2 NDVI median, 10 m).
+// The lidar habitat still decides WHICH species may grow at a spot (HOME); the mapped land-cover class re-weights that habitat's mix
+// (multipliers on existing entries only) and scales density: d = class density, NDVI thins open / sparse ground.
+export const LC_GROUPS = ['alienForest', 'alienShrub', 'nativeWet', 'nativeMesic', 'uluhe', 'wetCliff', 'dryCliff', 'grass', 'bare'];
+export const LC_BIG = {
+  alienForest: { d: 1.1, w: { javaplum: 1.6, mango: 1.5, kukui: 1.7, guava: 1.5, strawguava: 1.6, tulip: 1.6, mtnapple: 1.3, ulu: 1.2, banyan: 1.3, ohia: 0.35, koa: 0.4, lama: 0.6, hapuu: 0.6 } },
+  alienShrub: { d: 0.8, w: { guava: 2.6, strawguava: 2.4, lantana: 3, ki: 1.4, noni: 1.5, javaplum: 0.8, mango: 0.6, kukui: 0.7, ohia: 0.5, koa: 0.5 } },
+  nativeWet: { d: 1, w: { ohia: 3, lama: 2, hapuu: 2.2, ieie: 2.2, ekaha: 1.6, koa: 1.3, mamaki: 1.5, strawguava: 1.2, javaplum: 0.45, mango: 0.35, guava: 0.4, tulip: 0.4, kukui: 0.7 } },
+  nativeMesic: { d: 0.95, w: { koa: 3, ohia: 2, lama: 2.6, wiliwili: 1.8, aalii: 1.8, ilima: 1.5, loulu: 1.5, javaplum: 0.6, mango: 0.5, guava: 0.6, lantana: 0.6, sisal: 0.7 } },
+  uluhe: { d: 0.55, w: { ohia: 1.6, javaplum: 0.5, mango: 0.4 } },
+  wetCliff: { d: 0.9, w: { alula: 2.5, loulu: 2.2, ohia: 1.5, ieie: 1.5, hapuu: 1.4, sisal: 0.5, furcraea: 0.6 } },
+  dryCliff: { d: 0.7, w: { sisal: 2, furcraea: 1.8, aalii: 1.6, wiliwili: 1.4, lantana: 1.5, ohia: 0.6, hapuu: 0.5 } },
+  grass: { d: 0.4, w: { guava: 1.4, lantana: 1.6, ilima: 1.4 } },
+  bare: { d: 0.15, w: {} },
+};
+export const LC_SMALL = {
+  alienForest: { d: 1, w: { awapuhi: 1.5, heliconia: 1.4, lilikoi: 1.6, uluhe: 0.5 } },
+  alienShrub: { d: 1, w: { lilikoi: 2, ground: 1.4, uluhe: 0.6 } },
+  nativeWet: { d: 1, w: { uluhe: 1.8, kahili: 0.5, awapuhi: 0.5 } },
+  nativeMesic: { d: 1, w: { uluhe: 1.3, pili: 1.3 } },
+  uluhe: { d: 1, w: { uluhe: 4 } },
+  wetCliff: { d: 0.9, w: { uluhe: 1.5 } },
+  dryCliff: { d: 0.8, w: { pili: 1.8 } },
+  grass: { d: 1, w: { pili: 3, ground: 2.5, uluhe: 0.4, kahili: 0.5 } },
+  bare: { d: 0.3, w: {} },
+};
+// decode data/landcover.json into point lookups (game x east / z south of the NW corner, metres)
+export function makeLandcover(lc) {
+  if (!lc || !lc.lc || !lc.classes) return null;
+  const dec = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+  const g = lc.lc, codes = dec(g.data_b64_u8), grpOf = {};
+  for (const k in lc.classes) grpOf[k] = lc.classes[k].group;
+  const nd = lc.ndvi && lc.ndvi.data_b64_u8 ? { ...lc.ndvi, v: dec(lc.ndvi.data_b64_u8) } : null;
+  const code = (x, z) => { const i = Math.floor(x / g.cell_m), j = Math.floor(z / g.cell_m); return i < 0 || j < 0 || i >= g.cols || j >= g.rows ? 0 : codes[j * g.cols + i]; };
+  const group = (x, z) => grpOf[code(x, z)] || null;
+  const ndvi = (x, z) => { if (!nd) return null; const i = Math.floor(x / nd.cell_m), j = Math.floor(z / nd.cell_m); if (i < 0 || j < 0 || i >= nd.cols || j >= nd.rows) return null; const v = nd.v[j * nd.cols + i]; return v ? v / nd.scale : null; };
+  return { code, group, ndvi, classes: lc.classes, cols: g.cols, rows: g.rows, cell: g.cell_m, hasNdvi: !!nd };
+}
 export const HOME = {}; // species -> habitats it may spawn in
 for (const tab of [BIG, SMALL]) for (const [h, w] of Object.entries(tab)) for (const k of Object.keys(w)) (HOME[k] = HOME[k] || []).push(h);
 const KEYS = Object.keys(SPECIES), KI = Object.fromEntries(KEYS.map((k, i) => [k, i]));
@@ -175,14 +214,25 @@ export function buildJungle(o) {
   const streamD = (x, z, r) => { const q = stream.nearest(x, z, r); return q ? q.d : Infinity; };
   const slopeAt = demW.slopeAt || ((x, z) => Math.atan(Math.hypot(ground(x + 3, z) - ground(x - 3, z), ground(x, z + 3) - ground(x, z - 3)) / 6) * 57.3);
   const bp = demW.beachPt, poly = demW.beachPoly;
+  const LCD = makeLandcover(o.landcover);
+  const WETLC = new Set(['nativeWet', 'alienForest', 'uluhe']);
   function habitat(x, z, h, sl) {
     if (h < 9 && sl < 22 && ((poly && demW.inPoly(poly, x, z)) || (bp && Math.hypot(x - bp.x, z - bp.z) < 190))) return 'beach';
     if (sl > 42) return 'cliff';
-    if (h > hDry) return 'dry';
+    // v0.11: above hDry is 'dry' by elevation, unless the real land-cover map says wet forest / uluhe there
+    if (h > hDry) return LCD && WETLC.has(LCD.group(x, z)) ? 'wet' : 'dry';
     if (h < hDry * 0.8 && sl < 30 && streamD(x, z, 24) < 24) return 'stream';
     if (sl < 15) return 'floor';
     return 'wet';
   }
+  const mixCache = new Map();
+  const mixW = (tab, ltab, hab, grp) => { const key = (tab === BIG ? 'B' : 'S') + hab + '/' + grp; let w = mixCache.get(key); if (w) return w;
+    w = { ...tab[hab] }; const m = grp && ltab[grp] ? ltab[grp].w : null; if (m) for (const k in w) if (m[k]) w[k] *= m[k]; mixCache.set(key, w); return w; };
+  // NDVI 0.80 (closed canopy) -> ~0.93, 0.60 (open / patchy) -> ~0.63, capped [0.45, 1.15]
+  const ndviF = (x, z) => { const v = LCD ? LCD.ndvi(x, z) : null; return v === null ? 1 : Math.min(1.15, Math.max(0.45, 0.55 + (v - 0.55) * 1.5)); };
+  const lcDens = (grp, ltab) => (grp && ltab[grp] ? ltab[grp].d : 1);
+  const byLC = {};
+  const tally = (key, x, z, hab) => { counts[key]++; if (hab) byHab[key][hab]++; if (LCD) { const gname = LCD.group(x, z) || 'none'; const t = byLC[gname] || (byLC[gname] = {}); t[key] = (t[key] || 0) + 1; } };
   const slopeDens = (sl) => sl < 15 ? 1 : sl < 25 ? 0.8 : sl < 40 ? 0.35 : sl < 45 ? 0.15 : 0.06;
   const pickW = (w) => { let s = 0; for (const k in w) s += w[k]; let r = rnd() * s; for (const k in w) { r -= w[k]; if (r <= 0) return k; } return Object.keys(w)[0]; };
   const lerp = (r) => r[0] + (r[1] - r[0]) * rnd(), one = (a) => a[Math.floor(rnd() * a.length)];
@@ -211,7 +261,7 @@ export function buildJungle(o) {
     let fc = S.fruit ? col(one(S.fruit)) : col('#000000'), fw = S.fruit ? lerp(S.fw) : 0, ripe = 1;
     if (key === 'mango' && !forced && rnd() > S.ripe) { ripe = 0; fc = col(S.unripe); }
     const i = push(L.tree, [x, y, z, rnd() * 6.283, tH, tW, cW, cH, lc.r, lc.g, lc.b, fc.r, fc.g, fc.b, fw, tc.r, tc.g, tc.b, KI[key], ripe]);
-    counts[key]++; if (hab) byHab[key][hab]++;
+    tally(key, x, z, hab);
     if (key === 'javaplum') javaTrees.push(i);
     return i;
   }
@@ -220,12 +270,12 @@ export function buildJungle(o) {
     let sH = 0, sc = col('#000000'); const u = rnd();
     if (S.bloom && u < S.bloom) { sH = lerp(S.sH); sc = col(S.bloomC); } else if (S.dried && u < S.bloom + S.dried) { sH = lerp(S.sH) * 0.85; sc = col(S.driedC); }
     push(L.ros, [x, y, z, rnd() * 6.283, lerp(S.tH), lerp(S.tW), lerp(S.bL), sH, lc.r, lc.g, lc.b, sc.r, sc.g, sc.b, lerp(S.droop), tc.r, tc.g, tc.b, KI[key], sH > 0 ? (sc === col(S.bloomC) ? 1 : 2) : 0]);
-    counts[key]++; if (hab) byHab[key][hab]++;
+    tally(key, x, z, hab);
   }
   function addTuft(key, x, z, hab) {
     const S = SPECIES[key], y = ground(x, z), lc = col(one(S.leaf)).clone().offsetHSL((rnd() - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.08), tc = col(one(S.tip));
     push(L.tuft, [x, y, z, rnd() * 6.283, lerp(S.h), lerp(S.w), lerp(S.lean), S.sway * (0.6 + rnd() * 0.8), lc.r, lc.g, lc.b, tc.r, tc.g, tc.b, KI[key], 0]);
-    counts[key]++; if (hab) byHab[key][hab]++;
+    tally(key, x, z, hab);
   }
   // bits: x,y,z,yaw, sx,sz, r,g,b, kind(0 stain,1 java plum fruit,2 shell), alive, respawnAt
   const addBit = (x, z, yaw, sx, sz, c, kind) => { const y = ground(x, z); return push(L.bits, [x, y, z, yaw, sx, sz, c.r, c.g, c.b, kind, 1, 0]); };
@@ -265,10 +315,11 @@ export function buildJungle(o) {
       if (Math.hypot(x - grove.x, z - grove.z) < 15) continue;
       const sl = slopeAt(x, z, 3), band = bands.find((b) => sl >= b.a && sl < b.b) || bands[3];
       band.tried++;
-      const dens = slopeDens(sl) * (0.9 + 0.5 * nz.fbm(x * 0.012, z * 0.012, 2));
+      const grp = LCD ? LCD.group(x, z) : null;
+      const dens = slopeDens(sl) * (0.9 + 0.5 * nz.fbm(x * 0.012, z * 0.012, 2)) * lcDens(grp, LC_BIG) * ndviF(x, z);
       if (rnd() > dens) continue;
       if (waterAt(x, z).depth > 0) continue;
-      const hab = habitat(x, z, h, sl), key = pickW(BIG[hab]), S = SPECIES[key];
+      const hab = habitat(x, z, h, sl), key = pickW(mixW(BIG, LC_BIG, hab, grp)), S = SPECIES[key];
       const td = trailD(x, z, 16), sd = streamD(x, z, 26);
       if (S.arch === 'tree') { if (td < 4.6 + S.cW[1] * (S.tH[0] > 2.3 ? 0.3 : 0.7) || sd < HW + (key === 'hau' || key === 'mamaki' ? 1.5 : 2.5) || blocked(x, z, true)) continue; addTree(key, x, z, hab); }
       else if (S.arch === 'ros') { if (td < 4.5 + S.bL[1] * 0.5 || sd < HW + 2 || blocked(x, z, true)) continue; addRos(key, x, z, hab); }
@@ -282,9 +333,9 @@ export function buildJungle(o) {
     if (fieldD[j * NG + i] > RS) continue;
     for (let x0 = i * CG; x0 < (i + 1) * CG; x0 += SS) for (let z0 = j * CG; z0 < (j + 1) * CG; z0 += SS) {
       const x = x0 + rnd() * SS, z = z0 + rnd() * SS, h = ground(x, z); if (h < 0.8) continue;
-      const sl = slopeAt(x, z, 3); if (rnd() > slopeDens(sl) * 0.85) continue;
+      const sl = slopeAt(x, z, 3), grp = LCD ? LCD.group(x, z) : null; if (rnd() > slopeDens(sl) * 0.85 * lcDens(grp, LC_SMALL)) continue;
       if (waterAt(x, z).depth > 0 || trailD(x, z, 4) < 2.3 || blocked(x, z, false)) continue;
-      const hab = habitat(x, z, h, sl); addTuft(pickW(SMALL[hab]), x, z, hab);
+      const hab = habitat(x, z, h, sl); addTuft(pickW(mixW(SMALL, LC_SMALL, hab, grp)), x, z, hab);
     }
   }
   // ---- ground bits: java plum stains + fallen fruit ----
@@ -473,7 +524,7 @@ export function buildJungle(o) {
     drawn: { ...drawn },
     tris: { tree: drawn.tree * tGeo.attributes.position.count / 3, ros: drawn.ros * rGeo.attributes.position.count / 3, tuft: drawn.tuft * uGeo.attributes.position.count / 3, imp: drawn.imp * 8, bits: drawn.bits * 6, birds: drawn.birds * 5 },
     perInstanceTris: { tree: tGeo.attributes.position.count / 3, ros: rGeo.attributes.position.count / 3, tuft: uGeo.attributes.position.count / 3, imp: 8, bits: 6, birds: 5 },
-    caps: { ...CAP }, triBudget: TRI_BUDGET, counts: { ...counts }, byHab: JSON.parse(JSON.stringify(byHab)), bands: bands.map(({ band, tried, placed }) => ({ band, tried, placed, ratio: tried ? placed / tried : 0 })),
+    caps: { ...CAP }, triBudget: TRI_BUDGET, counts: { ...counts }, byLC: JSON.parse(JSON.stringify(byLC)), landcover: !!LCD, ndvi: !!(LCD && LCD.hasNdvi), byHab: JSON.parse(JSON.stringify(byHab)), bands: bands.map(({ band, tried, placed }) => ({ band, tried, placed, ratio: tried ? placed / tried : 0 })),
     shells: { total: shellN, kinds: { ...shellCounts } }, birds: birds.map((b) => b.kind), genMs: Math.round(genMs), hDry, picked: { ...picked },
   });
   // positions of placed instances of one species (for habitat tests)
@@ -490,5 +541,8 @@ export function buildJungle(o) {
   group.userData.player = U.uPlayer.value;
   const setBirds = (v) => { birdsOn = v; mBird.visible = v && mBird.count > 0; };
   const setTriBudget = (n) => { const v = Math.min(TRI_BASE, Math.max(0, n)); if (v !== TRI_BUDGET) { TRI_BUDGET = v; dirty = true; } return TRI_BUDGET; };
-  return { setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  const lcAt = (x, z) => (LCD ? { code: LCD.code(x, z), group: LCD.group(x, z), ndvi: LCD.ndvi(x, z) } : null);
+  // every placed plant as [x, z, speciesIndex] (receipts: top-down density map)
+  const allPlants = () => { const out = []; for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18; for (let k = 0; k < ly.n; k++) { const b = k * ly.stride; out.push([Math.round(ly.d[b]), Math.round(ly.d[b + 2]), ly.d[b + ki]]); } } return out; };
+  return { lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

@@ -563,6 +563,59 @@ Source for every row: [Hono O Nā Pali NAR Management Plan 2012, Appendix B](htt
 | Papaya (Carica papaya) | nat | valley floor | [files.hawaii.gov](https://files.hawaii.gov/dbedt/erp/EA_EIS_Library/2011-12-08-KA-FEA-Hono-O-Na-Pali-Natural-Reserve.pdf) “…ic cliff wet caricaceae carica papaya l. nat 1 lauraceae cassytha filiformis l. ind 1 arvensis cham. & scr…” |
 | African tulip tree (Spathodea campanulata) | nat | valley floor | [files.hawaii.gov](https://files.hawaii.gov/dbedt/erp/EA_EIS_Library/2011-12-08-KA-FEA-Hono-O-Na-Pali-Natural-Reserve.pdf) “…ervia) and african tulip tree (spathodea campanulata). other weed species may be added to the priority weed l…” |
 
+## D. v0.11 placement from real land cover
+
+The jungle's species mix and density now follow what is mapped on the ground. The lidar habitat rules (beach, stream, floor, wet, dry, cliff from slope, elevation and distance to the stream) still decide which species may grow at a spot. The land-cover class then re-weights that habitat's mix and scales its density. Landmark clearings, the trail corridor, swing lines, pools and crossings are unchanged. `?landcover=0` loads the v0.10 lidar-only jungle for comparison.
+
+### Sources
+
+| Layer | Source | License | Use in game |
+|---|---|---|---|
+| Land cover, 30 m | Jacobi, J.D., Price, J.P., Fortini, L.B., Gon III, S.M., and Berkowitz, P., 2017, *Carbon Assessment of Hawaii*: U.S. Geological Survey data release, https://doi.org/10.5066/F7DB80B9. File `CAH_LandCover.tif` (MD5 551e4e6867631cb35085c184d3cd9293) from https://www.sciencebase.gov/catalog/item/592dee56e4b092b266efeb6b | USGS-authored data, public domain (U.S. Government work, https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). The ScienceBase record lists no use constraints. | Class per 30 m game cell |
+| Class names | Hawaiʻi Statewide GIS Program vector version of the same map, https://geodata.hawaii.gov/arcgis/rest/services/LandUseLandCover/MapServer/16 (raster source cited above). Related report: Selmants et al., 2017, USGS Professional Paper 1834, https://doi.org/10.3133/pp1834 | Public (State of Hawaiʻi open data) | The raster has no attribute table, so each class value was matched to its name by querying this layer at a point inside a patch of that value |
+| NDVI, 10 m | Copernicus Sentinel-2 L2A, from the Earth Search STAC on AWS Open Data, https://earth-search.aws.element84.com/v1 (collection `sentinel-2-l2a`, tile 4QDK). Median of 8 low-cloud scenes from 2025 to 2026, with clouds and shadow masked by the SCL band. | Copernicus Sentinel data are free and open (https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice). Attribution: "Contains modified Copernicus Sentinel data 2025–2026". | Thins planting where canopy is open (NDVI 0.80 -> x0.93, 0.60 -> x0.63, capped 0.45 to 1.15) |
+
+No Google Maps or Google Earth imagery was used.
+
+**Baked file:** `data/landcover.json` (195 KB). Both layers are already in EPSG:26904, so no reprojection was needed. Each was clipped to the game grid (NW corner E436700 N2456500). Land cover was sampled nearest-neighbour at each 30 m cell centre (120 x 120), and NDVI at 10 m (360 x 360, byte/250).
+
+### Classes in the game grid (120 x 120 cells of 30 m)
+
+| CAH value | Detailed unit | Game group | Cells |
+|---|---|---|---|
+| 1, 3, 4 | Closed, low-stature and open ʻōhiʻa wet forest | nativeWet | 2,681 |
+| 6, 9, 15 | Closed or open ʻōhiʻa mesic forest; native mesic to dry forest and shrubland | nativeMesic | 1,249 |
+| 19, 20 | Alien wet forest; alien mesic forest | alienForest | 3,372 |
+| 33, 34 | Alien wet shrubland; alien mesic shrubland | alienShrub | 2,285 |
+| 24 | Native wet cliff community | wetCliff | 1,177 |
+| 27 | Mixed native-alien dry cliff community | dryCliff | 1,401 |
+| 37, 38 | Alien wet grassland; alien mesic grassland | grass | 527 |
+| 47 | Very sparse vegetation to unvegetated | bare | 32 |
+| (no data) | Ocean | none | 1,676 |
+
+The map has no kukui-forest class and no uluhe class inside the game square; uluhe ferns and native shrubs (value 30) only appear just outside it. Kukui therefore comes from alien forest, and uluhe from the wet habitats.
+
+### Weighting (src/jungle.js `LC_BIG` / `LC_SMALL`)
+
+The multipliers apply only to species already allowed in that habitat, so every plant still grows only where its habitat permits.
+
+| Group | Density | Favoured | Reduced |
+|---|---|---|---|
+| alienForest | x1.1 | java plum, mango, kukui, common guava, strawberry guava, African tulip, mountain apple, ʻulu, banyan; gingers and lilikoʻi underneath | ʻōhiʻa, koa, lama, hāpuʻu, uluhe |
+| alienShrub | x0.8 | common guava, strawberry guava (waiawī), lantana, kī, noni, lilikoʻi | the big fruit trees, ʻōhiʻa, koa |
+| nativeWet | x1.0 | ʻōhiʻa, lama, hāpuʻu, ʻieʻie, ʻēkaha, māmaki, koa, uluhe; strawberry guava (a known invader of native wet forest) | java plum, mango, common guava, tulip |
+| nativeMesic | x0.95 | koa, ʻōhiʻa, lama, wiliwili, ʻaʻaliʻi, ʻilima, loulu, pili | aliens, sisal |
+| wetCliff | x0.9 | ʻōlulu, loulu, ʻōhiʻa, ʻieʻie, hāpuʻu, uluhe | sisal, furcraea |
+| dryCliff | x0.7 | sisal, furcraea, ʻaʻaliʻi, wiliwili, lantana, pili | ʻōhiʻa, hāpuʻu |
+| grass | x0.4 trees | pili (on dry ground), ground cover, guava, lantana, ʻilima | uluhe, kāhili ginger |
+| bare | x0.15 | (none) | everything |
+
+Above the dry elevation line (170 m), the habitat stays "wet" instead of "dry" wherever the map says native wet forest, alien forest or uluhe. Pili and sisal stay on the ridges and cliffs the map shows as dry or open.
+
+**Common guava** (`guava`, *Psidium guajava*) and **strawberry guava** (`strawguava`, waiawī, *Psidium cattleianum*) are separate types, with strawberry guava's red fruit and darker, taller crown. Both are now placed by land cover.
+
+**Check:** for each planted 30 m cell with at least 4 trees or rosettes, the plant group that dominates in game was compared with the mapped class. It matched in 62% of cells with land cover on (1,056 of 1,696), against 29% for the v0.10 lidar-only mix (546 of 1,890). See shots/landcover-compare-1280.png.
+
 ## Counts
 
 - In-game species: 45 (40 source-confirmed, 5 flagged), plus one shared ground-cover card
