@@ -122,7 +122,7 @@ export class LoopGame {
       return { i, k, name: CP_NAMES[i], x: t.TX[k], z: t.TZ[k], tx: tx / l, tz: tz / l }; });
     this.stretches = Array.from({ length: NS }, (_, i) => i).map((i) => { const a = this.cps[i], b = this.cps[i + 1], len = t.TS[b.k] - t.TS[a.k];
       const marks = [0.25, 0.5, 0.75].map((f) => { const k = Math.round(a.k + (b.k - a.k) * f); return { k, x: t.TX[k], z: t.TZ[k] }; });
-      return { i, from: a, to: b, len, par: Math.round(len / 2.4 + 6), minTime: minTime(len), hogMinTime: minTimeHog(len), marks }; });
+      return { i, from: a, to: b, len, par: Math.round(len / 3.5 + 6) /* v0.13.1: was len / 2.4 + 6; longer sprints make ~3.4 m/s sustainable, so par follows the faster best case */, minTime: minTime(len), hogMinTime: minTimeHog(len), marks }; });
     // save
     this.save = this.load(); this.cleaned = this.sanitize();
     this.run = null; this.armed = -1; this.nearGate = -1; this.card = null; this.daily = dailyFor(hstDate(), NS); this.dailyArmed = false; this.lastResult = null;

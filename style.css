@@ -136,3 +136,6 @@ body.touch #jump,body.touch #slide{display:block}
 #campmenu .fa{opacity:.55}
 #campmenu .fa.seen{opacity:1}
 #journalnote{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);font:600 13px system-ui;color:#fff;background:rgba(10,30,25,.7);padding:4px 12px;border-radius:10px;z-index:20;pointer-events:none}
+
+/* v0.13.1: on phones the toasts sit above the touch controls (joystick, jump, slide, sprint) */
+@media (max-width:760px), (pointer:coarse){ #toast{top:auto;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 212px)} #journalnote{bottom:calc(max(26px,env(safe-area-inset-bottom)) + 212px)} }

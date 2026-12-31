@@ -88,8 +88,11 @@ export const climbDrainFactor = (lv) => Math.max(0.5, 1 - 0.1 * (lv - 1));
 export const swimLimit = (lv) => Math.min(140, 40 + 20 * (lv - 1));
 
 // stamina per second
-const DRAIN = { Running: 16, Climbing: 13, Swimming: 6 };
-const REGEN = { Idle: 22, Walking: 11, Blocked: 8, Wading: 6, Sneaking: 11, Crouching: 22 };
+// v0.13.1 stamina retune: walking and jogging never drain; sprint ~50 s, climb ~40 s, swim a few minutes, sprint-swim ~30 s (from full, base gear)
+const DRAIN = { Running: 100 / 46, Climbing: 2.5, Swimming: 0.5, SprintSwim: 10 / 3 };
+const REGEN_RATE = 100 / 9; // empty -> full in ~9 s
+const REGEN = { Idle: REGEN_RATE, Walking: REGEN_RATE, Blocked: REGEN_RATE, Wading: REGEN_RATE, Sneaking: REGEN_RATE, Crouching: REGEN_RATE };
+const REGEN_DELAY = 1.0; // seconds after the last drain before regen starts
 export const SWIM_AT = 0.9, WADE_AT = 0.15; // water depth (m): wade above 0.15, swim above ~waist depth
 const EXHAUST_RECOVER = 30; // stamina needed before you can sprint/climb hard again
 
@@ -257,10 +260,11 @@ export class Player {
     let ds = 0;
     if (state === 'Running' && !this.carryRun) ds = -DRAIN.Running;
     else if (state === 'Climbing') ds = -DRAIN.Climbing * climbDrainFactor(this.skills.Climbing.lv);
-    else if (this.sprintSwim) ds = -DRAIN.Running;
+    else if (this.sprintSwim) ds = -DRAIN.SprintSwim;
     else if (swimMoving) ds = -DRAIN.Swimming * Math.max(0.5, 1 - 0.08 * (this.skills.Swimming.lv - 1));
     else if (REGEN[state]) ds = REGEN[state];
-    if (ds < 0) ds *= this.gear.drainMul;
+    if (ds < 0) { ds *= this.gear.drainMul; this.restT = 0; }
+    else if (ds > 0) { this.restT = (this.restT || 0) + dt; if (this.restT < REGEN_DELAY) ds = 0; }
     this.stamina = Math.min(this.gear.staminaMax, Math.max(0, this.stamina + ds * dt));
     if (this.stamina <= 0) this.exhausted = true;
     else if (this.exhausted && this.stamina >= EXHAUST_RECOVER) this.exhausted = false;

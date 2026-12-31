@@ -135,8 +135,8 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       g.setVirtualInput(null);
       return { s0, s1, s2, states: [...states], st0: [...st0], winded: document.getElementById('state').textContent };
     });
-    ok(st.s1 < st.s0 - 30 && st.states.includes('Running'), 'sprinting 3 s drains stamina ' + st.s0.toFixed(0) + ' -> ' + st.s1.toFixed(0) + ' (states: ' + st.states.join(', ') + ')');
-    ok(st.s2 > st.s1 + 20, 'standing 2 s regenerates stamina ' + st.s1.toFixed(0) + ' -> ' + st.s2.toFixed(0));
+    ok(st.s1 < st.s0 - 4 && st.s1 > st.s0 - 10 && st.states.includes('Running'), 'sprinting 3 s drains stamina gently (v0.13.1: ~2.2/s, a full bar lasts ~46 s) ' + st.s0.toFixed(0) + ' -> ' + st.s1.toFixed(0) + ' (states: ' + st.states.join(', ') + ')');
+    ok(st.s2 > st.s1 + 5, 'standing 2 s regenerates stamina (after the ~1 s delay) ' + st.s1.toFixed(0) + ' -> ' + st.s2.toFixed(0));
     ok(!st.st0.includes('Running'), 'at 0 stamina the sprint stops (states: ' + st.st0.join(', ') + '; HUD "' + st.winded + '")');
     // markers give XP exactly once
     const mk = await G(() => { const g = window.__game, m = g.markers.find((q) => q.kind === 'cairn');
@@ -1109,7 +1109,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const SW = await page.evaluate(() => { const g = window.__game; return [g.simulateSwim({}), g.simulateSwim({ sprint: true }), g.simulateSwim({ mask: true }), g.simulateSwim({ sprint: true, mask: true }), g.simulateSwim({ sprint: true, stamina: 0 })]; });
     const [s0, s1, s2, s3, s4] = SW;
     ok(Math.abs(s0.speed - 0.9) < 0.02 && Math.abs(s1.speed - 1.35) < 0.02 && s1.sprintSwim && !s0.sprintSwim && s1.phase > s0.phase * 1.5, 'sprint-swim: ' + s0.speed.toFixed(2) + ' → ' + s1.speed.toFixed(2) + ' m/s (×1.5), faster stroke');
-    ok(Math.abs(s1.drain - 16) < 0.5 && Math.abs(s0.drain - 6) < 0.5 && Math.abs(s4.speed - 0.45) < 0.05, 'sprint-swim drains like running (' + s1.drain.toFixed(1) + '/s vs ' + s0.drain.toFixed(1) + '/s); winded = no sprint stroke (' + s4.speed.toFixed(2) + ' m/s)');
+    ok(Math.abs(s1.drain - 10 / 3) < 0.2 && Math.abs(s0.drain - 0.5) < 0.05 && Math.abs(s4.speed - 0.45) < 0.05, 'sprint-swim drains ~3.3/s (~30 s from full), normal swimming ~0.5/s (' + s1.drain.toFixed(1) + '/s vs ' + s0.drain.toFixed(1) + '/s); winded = no sprint stroke (' + s4.speed.toFixed(2) + ' m/s)');
     ok(Math.abs(s2.speed - 1.44) < 0.02 && Math.abs(s3.speed - 2.16) < 0.03 && s3.speed < 6.5, 'dive mask stacks: ' + s2.speed.toFixed(2) + ' m/s, with sprint ' + s3.speed.toFixed(2) + ' m/s (still far under the 6.5 m/s foot cap)');
     ok(log.length === 0, 'hog rider: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
     await ctx.close();
@@ -1204,6 +1204,51 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     for (const v of views) { const r = await hi.page.evaluate((v) => { const g = window.__game; g.teleport(v.x, v.z); for (let i = 0; i < 40; i++) g.advance(1 / 30, 1, true); return { id: v.id, calls: g.stats.calls, tris: g.stats.triangles }; }, v); hrows.push(r); }
     ok(hrows.every((r) => r.tris < 300000) && hi.log.length === 0, '1280 high at night under 300k tris: ' + hrows.map((r) => r.id + ' ' + r.tris).join(', '));
     await hi.ctx.close();
+  }
+  console.log('v0.13.1 stamina retune: measured seconds to empty from full');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?quality=low&terrain=dem&reset=1&manual=1');
+    const M = await page.evaluate(() => { const g = window.__game, L = g.loop, d = g.dem; const dt = 1 / 30; const out = {};
+      const steer = () => { const a = d.trailArc(g.pos.x, g.pos.z), s = a ? a.s : 0, q = d.trailPoint(Math.round(s / 2) + 5); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); };
+      // count only stamina actually spent, so fruit picked up on the way does not stretch the time
+      const empty = (input, slippers, maxS) => { L.setGear(slippers ? { slippers: true } : {}); const q = d.trailPoint(40); g.teleport(q.x, q.z); g.advance(dt, 3, false);
+        L.stamina = L.eff.staminaMax; const max = L.stamina; let spent = 0, t = 0, prev = L.stamina; const states = {};
+        while (L.stamina > 0 && t < maxS) { steer(); g.setVirtualInput(input); g.advance(dt, 1, false); t += dt; if (L.stamina < prev) spent += prev - L.stamina; prev = L.stamina; states[g.state] = (states[g.state] || 0) + 1; }
+        g.setVirtualInput(null); return { toEmpty: spent > 0.01 ? max / (spent / t) : Infinity, elapsed: t, emptied: L.stamina <= 0, states }; };
+      out.walk = empty({ f: 1, s: 0 }, false, 180);
+      out.sprint = empty({ f: 1, s: 0, sprint: true }, false, 300);
+      out.slippers = empty({ f: 1, s: 0, sprint: true }, true, 300);
+      L.setGear({});
+      const sw = g.simulateSwim({ seconds: 3 }), ss = g.simulateSwim({ sprint: true, seconds: 3 });
+      out.swim = 100 / sw.drain; out.sprintswim = 100 / ss.drain;
+      const c = g.simulateSlope({ deg: 45, climbLv: 1, seconds: 4 }); out.climb = 100 / ((100 - c.stamina) / 4); out.climbStates = c.states;
+      L.stamina = 0; let t = 0; while (L.stamina < L.eff.staminaMax - 0.01 && t < 60) { g.advance(dt, 1, false); t += dt; } out.refill = t;
+      L.stamina = 100; g.setVirtualInput({ f: 1, s: 0, sprint: true }); g.advance(dt, 60, false); g.setVirtualInput({ f: 0, s: 0 });
+      const s0 = L.stamina; let td = 0; while (L.stamina <= s0 + 0.001 && td < 5) { g.advance(dt, 1, false); td += dt; }
+      out.delay = td; L.setGear({});
+      out.stretches = L.stretches.map((s) => ({ i: s.i, len: Math.round(s.len), par: s.par, minTime: +s.minTime.toFixed(1), sprintAll: +(s.len / 3.8).toFixed(1) }));
+      return out; });
+    const f = (x) => x === Infinity ? 'never (>180 s, no drain)' : x.toFixed(1) + ' s';
+    console.log('  TABLE walk ' + f(M.walk.toEmpty) + ' | sprint ' + f(M.sprint.toEmpty) + ' | sprint+slippers ' + f(M.slippers.toEmpty) + ' | climb ' + f(M.climb) + ' | swim ' + f(M.swim) + ' | sprint-swim ' + f(M.sprintswim) + ' | refill ' + f(M.refill) + ' | regen delay ' + M.delay.toFixed(2) + ' s');
+    console.log('  STRETCHES ' + JSON.stringify(M.stretches));
+    ok(!M.walk.emptied && M.walk.elapsed >= 179, 'walk/jog for ' + M.walk.elapsed.toFixed(0) + ' s along the trail never empties the bar (states ' + Object.keys(M.walk.states).join(', ') + ')');
+    ok(M.sprint.toEmpty >= 45 && M.sprint.toEmpty <= 60, 'sprint from full lasts ' + M.sprint.toEmpty.toFixed(1) + ' s (45–60)');
+    ok(M.slippers.toEmpty > M.sprint.toEmpty && M.slippers.toEmpty <= 90, 'sprint with slippers lasts ' + M.slippers.toEmpty.toFixed(1) + ' s (target ~75; slippers add 30% stamina and cut drain 25%, so ~1.73× base)');
+    ok(M.climb >= 36 && M.climb <= 44 && M.climbStates.includes('Climbing'), 'climbing a 45° slope from full lasts ' + M.climb.toFixed(1) + ' s (~40)');
+    ok(M.swim >= 120 && M.swim <= 300 && M.sprintswim >= 27 && M.sprintswim <= 33, 'normal swimming lasts ' + M.swim.toFixed(0) + ' s (a few minutes), sprint-swim ' + M.sprintswim.toFixed(1) + ' s (~30)');
+    ok(M.refill >= 8 && M.refill <= 11.5 && M.delay >= 0.9 && M.delay <= 1.2, 'regen: empty → full in ' + M.refill.toFixed(1) + ' s (8–10 plus the delay), starting ' + M.delay.toFixed(2) + ' s after stopping the sprint (~1)');
+    ok(log.length === 0, 'stamina retune: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); const page = await ctx.newPage();
+    await page.goto(BASE + '?quality=low&terrain=dem&reset=1&manual=1&time=night'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    const T = await page.evaluate(() => { const g = window.__game; g.alive.journalNote('📖 New in the journal: test'); const t = document.getElementById('toast'); t.textContent = 'Toast'; t.hidden = false;
+      const R = (id) => { const e = document.getElementById(id); const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, hidden: e.hidden || getComputedStyle(e).display === 'none' }; };
+      return { toast: R('toast'), note: R('journalnote'), joy: R('joy'), jump: R('jump'), slide: R('slide'), sprint: R('sprint') }; });
+    const ctlTop = Math.min(...['joy', 'jump', 'slide', 'sprint'].filter((k) => !T[k].hidden).map((k) => T[k].top));
+    ok(T.toast.bottom <= ctlTop && T.note.bottom <= ctlTop, 'phone toasts sit above the touch controls: toast bottom ' + T.toast.bottom.toFixed(0) + ', journal note bottom ' + T.note.bottom.toFixed(0) + ', highest control top ' + ctlTop.toFixed(0));
+    await ctx.close();
   }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
