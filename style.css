@@ -86,6 +86,9 @@ body.touch #jump,body.touch #slide{display:block}
 /* v0.6: the dog's bark bubble (positioned over its head each frame) */
 #bark { position: fixed; left: 0; top: 0; padding: 3px 9px; border-radius: 12px; background: #fffdf6; color: #14213a; font: 700 13px/1.2 system-ui, sans-serif; border: 2px solid #14213a; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 6; white-space: nowrap; }
 #bark.show { opacity: 1; }
+/* v0.12 hearts over a boar you've just won over */
+#hearts { position: fixed; left: 0; top: 0; font: 26px/1 system-ui, sans-serif; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 6; text-shadow: 0 2px 0 #fff; }
+#hearts.show { opacity: 1; }
 
 /* v0.7 gameplay loop */
 #amulets{display:flex;align-items:center;gap:5px;font-weight:800;font-size:13px;font-variant-numeric:tabular-nums}

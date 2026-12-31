@@ -13,22 +13,24 @@ export class Particles {
     this.aPos = new THREE.BufferAttribute(this.pos, 3); this.aPos.setUsage(THREE.DynamicDrawUsage);
     this.aLife = new THREE.BufferAttribute(new Float32Array(count), 1); this.aLife.setUsage(THREE.DynamicDrawUsage);
     this.aSize = new THREE.BufferAttribute(this.sz, 1); this.aSize.setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('position', this.aPos); g.setAttribute('aLife', this.aLife); g.setAttribute('aSize', this.aSize);
+    // v0.12 optional per-particle tint (leaf bursts, hearts) in the same draw call; a = 0 keeps the system colour
+    this.col = new Float32Array(count * 4); this.aCol = new THREE.BufferAttribute(this.col, 4); this.aCol.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.aPos); g.setAttribute('aLife', this.aLife); g.setAttribute('aSize', this.aSize); g.setAttribute('aCol', this.aCol);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { uPx: { value: 600 }, uCol: { value: new THREE.Color(color) }, uRim: { value: new THREE.Color(rim) } },
-      vertexShader: 'attribute float aLife; attribute float aSize; uniform float uPx; varying float vL;\n' +
-        'void main(){ vL = aLife; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;\n' +
+      vertexShader: 'attribute float aLife; attribute float aSize; attribute vec4 aCol; uniform float uPx; varying float vL; varying vec4 vC;\n' +
+        'void main(){ vL = aLife; vC = aCol; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;\n' +
         '  gl_PointSize = aLife > 0.0 ? max(1.0, aSize * (0.55 + 0.45 * aLife) * uPx / max(0.5, -mv.z)) : 0.0; }',
-      fragmentShader: 'uniform vec3 uCol; uniform vec3 uRim; varying float vL;\n' +
+      fragmentShader: 'uniform vec3 uCol; uniform vec3 uRim; varying float vL; varying vec4 vC;\n' +
         'void main(){ if (vL <= 0.0) discard; vec2 c = gl_PointCoord - 0.5; float d = length(c) * 2.0; if (d > 1.0) discard;\n' +
-        '  vec3 col = mix(uCol, uRim, step(0.68, d)); gl_FragColor = vec4(col, min(1.0, vL * 1.6) * 0.92); }',
+        '  vec3 col = vC.a > 0.5 ? mix(vC.rgb, vC.rgb * 0.72, step(0.68, d)) : mix(uCol, uRim, step(0.68, d)); gl_FragColor = vec4(col, min(1.0, vL * 1.6) * 0.92); }',
     });
     this.points = new THREE.Points(g, this.mat);
     this.points.frustumCulled = false; this.points.visible = false; this.points.renderOrder = 6;
   }
-  emit(x, y, z, n, { speed = 2, up = 2, spread = 1, life = 0.7, size = 1, dir = null, r = 0.2 } = {}) {
+  emit(x, y, z, n, { speed = 2, up = 2, spread = 1, life = 0.7, size = 1, dir = null, r = 0.2, col = null } = {}) {
     for (let k = 0; k < n; k++) {
       const i = this.next; this.next = (this.next + 1) % this.n;
       const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.6);
@@ -38,7 +40,9 @@ export class Particles {
       this.vel[i * 3] = vx; this.vel[i * 3 + 1] = up * (0.5 + Math.random() * 0.7); this.vel[i * 3 + 2] = vz;
       this.max[i] = life * (0.6 + Math.random() * 0.6); this.life[i] = this.max[i];
       this.sz[i] = this.size * size * (0.6 + Math.random() * 0.8);
+      if (col) { const j = 0.85 + Math.random() * 0.3; this.col[i * 4] = col.r * j; this.col[i * 4 + 1] = col.g * j; this.col[i * 4 + 2] = col.b * j; this.col[i * 4 + 3] = 1; } else this.col[i * 4 + 3] = 0;
     }
+    this.aCol.needsUpdate = true;
   }
   update(dt) {
     let alive = 0; const L = this.aLife.array;

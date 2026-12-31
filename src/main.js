@@ -16,6 +16,8 @@ import { Moves, SLIDE_MIN, SLIDE_MAX, DIVE_MIN } from './moves.js';
 import { Combo, COMBO_WINDOW } from './combo.js';
 import { Particles, Squash, CamKick } from './fx.js';
 import { unlockAudio, sfx, scrapeLevel, toggleMute, sfxState } from './audio.js';
+import { Hogs, TAME_CAMP, RIDE_V, CHARGE_V, HOG_MAX_V, NOISE } from './hog.js';
+import { SNEAK, SPRINT_SWIM, SWIM, SPRINT } from './player.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -177,6 +179,8 @@ if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for
 // ?landmarks=0: the v0.9 valley without them, for before/after shots
 const landmarks = lmPlan ? buildLandmarks(lmPlan, { demW, ground, quality, grad, swingSites }) : null;
 if (landmarks) scene.add(landmarks.group);
+let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1];
+function setGov(l) { jungle.setBirds(l < 1); if (hogs) hogs.hidden = l >= 2; roosters.mesh.visible = l < 3; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 4; }
 let shotPose = null, phoneCut = 0; // test / receipt hook: a fixed eye position + look-at, hiker and dog hidden
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
@@ -211,7 +215,7 @@ addEventListener('keydown', (e) => {
   if (k === 'f') { toggleFps(); return; }
   if (k === 'm') { setMuteUI(toggleMute()); return; }
   if (k === ' ' && !e.repeat) jumpQueued = true;
-  if ((k === 'c' || k === 'control') && !e.repeat) { slideQueued = true; e.preventDefault(); }
+  if ((k === 'c' || k === 'control') && !e.repeat) { slideQueued = 'key'; e.preventDefault(); } // v0.12: a slide on a grassy slope, otherwise hold to crouch-sneak
   if (k === 'e') { if (!e.repeat) actionQueued = true; return; }
   keys.add(k);
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
@@ -272,8 +276,9 @@ function readInput() {
   if (keys.has('d') || keys.has('arrowright')) s += 1;
   if (keys.has('a') || keys.has('arrowleft')) s -= 1;
   if (joy.id !== null) { f += joy.y; s += joy.x; }
-  return { f, s, sprint: keys.has('shift') || shiftHeld || sprintToggle || sprintTouch, dive: keys.has(' ') || jumpTouch };
+  return { f, s, sprint: keys.has('shift') || shiftHeld || sprintToggle || sprintTouch, dive: keys.has(' ') || jumpTouch, sneak: keys.has('c') || keys.has('control') || sneakTouch };
 }
+let sneakTouch = false;
 
 // touch sprint button (hold)
 let sprintTouch = false;
@@ -293,7 +298,9 @@ const jumpBtn = document.getElementById('jump'), slideBtn = document.getElementB
 jumpBtn.addEventListener('pointerdown', (e) => { jumpQueued = true; jumpTouch = true; jumpBtn.setPointerCapture(e.pointerId); jumpBtn.classList.add('on'); e.preventDefault(); e.stopPropagation(); });
 const jumpEnd = () => { jumpTouch = false; jumpBtn.classList.remove('on'); };
 jumpBtn.addEventListener('pointerup', jumpEnd); jumpBtn.addEventListener('pointercancel', jumpEnd);
-slideBtn.addEventListener('pointerdown', (e) => { slideQueued = true; e.preventDefault(); e.stopPropagation(); });
+slideBtn.addEventListener('pointerdown', (e) => { slideQueued = 'touch'; sneakTouch = true; try { slideBtn.setPointerCapture(e.pointerId); } catch (er) { /* synthetic */ } e.preventDefault(); e.stopPropagation(); });
+const sneakEnd = () => { sneakTouch = false; };
+slideBtn.addEventListener('pointerup', sneakEnd); slideBtn.addEventListener('pointercancel', sneakEnd);
 muteBtn.addEventListener('pointerdown', (e) => { unlockAudio(); setMuteUI(toggleMute()); e.preventDefault(); e.stopPropagation(); });
 function setMuteUI(m) { muteBtn.classList.toggle('off', m); muteBtn.setAttribute('aria-pressed', m ? 'true' : 'false'); muteBtn.title = m ? 'Sound off (M)' : 'Sound on (M)'; }
 setMuteUI(sfxState.muted);
@@ -379,22 +386,25 @@ function updateJumpLabel() {
   if (lbl !== lastJumpLbl) { lastJumpLbl = lbl; jumpBtn.textContent = lbl; }
 }
 function updatePrompt() {
-  const on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
+  let on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
+  if (!on && hogs) on = hogs.riding ? 'hop off' : hogs.context === 'feed' ? 'feed ' + (loop && loop.save.pouch.guava > 0 ? '🍈' : '🍎') : hogs.context === 'ride' ? 'ride' : '';
   if (on === lastPrompt) return;
   lastPrompt = on;
   promptEl.classList.toggle('show', !!on); grabBtn.classList.toggle('show', !!on);
-  if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = on === 'grab' ? 'Grab' : 'Let go'; grabBtn.classList.toggle('on', on === 'let go'); }
+  const LBL = { grab: 'Grab', 'let go': 'Let go', ride: 'Ride', 'hop off': 'Hop off' };
+  if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = LBL[on] || 'Feed'; grabBtn.classList.toggle('on', on === 'let go' || on === 'hop off'); }
 }
 const hint = document.getElementById('hint');
 setTimeout(() => { hint.style.opacity = '0'; }, 9000);
 let lastHud = '', currentT = 0;
 function updateHud(dt) {
   const sk = player.skills;
-  const txt = player.activeSkill + '|' + player.state + '|' + Math.round(player.stamina) + '|' + player.exhausted + '|' +
+  const txt = player.activeSkill + '|' + player.state + '|' + player.sprintSwim + '|' + Math.round(player.stamina) + '|' + player.exhausted + '|' +
     Object.keys(sk).map((k) => sk[k].lv + ':' + Math.floor(sk[k].xp)).join(',');
   if (txt !== lastHud) {
     lastHud = txt;
-    stateEl.textContent = player.exhausted ? player.state + ' · winded' : player.state;
+    const stName = player.sprintSwim ? 'Sprint-swim' : player.state;
+    stateEl.textContent = player.exhausted ? stName + ' · winded' : stName;
     const f = player.stamina / (player.gear ? player.gear.staminaMax : STAMINA_MAX);
     stamFill.style.width = (f * 100).toFixed(1) + '%';
     stamEl.className = player.exhausted ? 'out' : f < 0.35 ? 'low' : '';
@@ -490,7 +500,7 @@ function lineOfSight() {
 }
 
 // ---------- v0.7 gameplay loop: timed stretches, pickups, results, camp, unlocks, daily run ----------
-function goTo(x, z, face) { swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); if (face !== undefined) { player.facing = face; cam.yaw = face; } placeCamera(0, true); }
+function goTo(x, z, face) { if (hogs && hogs.riding) hogs.riding = false; swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); if (face !== undefined) { player.facing = face; cam.yaw = face; } placeCamera(0, true); }
 let loop = null, loopUI = null;
 if (DEM) {
   const t = demW.trail; let spawnIdx = 0; for (let k = 0; k < t.TX.length; k++) if (t.TX[k] === SPAWN.x && t.TZ[k] === SPAWN.z) { spawnIdx = k; break; }
@@ -503,6 +513,41 @@ if (DEM) {
     toCamp: () => { const c = loop.camp; goTo(c.x + Math.sin(c.face) * 4, c.z + Math.cos(c.face) * 4, c.face + Math.PI); },
     toGate: (i) => { if (loop.run) loop.cancelRun('left for another gate'); const g = loop.stretches[i].from; goTo(g.x - g.tx * 5, g.z - g.tz * 5, Math.atan2(g.tx, g.tz)); } });
 }
+// ---------- v0.12 wild boars + the hog rider (src/hog.js) ----------
+let hogs = null, hogHintT = 0, hogToastT = 0, heartsT = 0, hoofPh = 0, swimSplashT = 0; const heartsEl = document.getElementById('hearts');
+if (DEM && params.get('hogs') !== '0') {
+  hogs = new Hogs({ scene, grad, demW, ground, waterAt, rocks, jungle, quality, player, sfx, obstacles: player.obstacles });
+  hogs.stats.hints = 0; hogs.heartsAt = null;
+  hogs.onTame = (b, kind) => { hogs.heartsAt = { x: b.x, y: b.y + 1.2, z: b.z }; heartsT = 1.6; heartsEl.classList.add('show'); sfx('hearts');
+    dust.emit(b.x, b.y + 1.0, b.z, 18, { speed: 1.2, up: 2.8, life: 1.1, size: 1.3, r: 0.4, col: { r: 1, g: 0.42, b: 0.62 } });
+    showToast((kind === 'apple' ? '🍎 Mountain apple' : '🍈 Guava') + '! The boar is your friend · E to ride'); };
+  hogs.onCharge = (b) => { kick.kick(9, 0.07); dust.emit(b.x, b.y + 0.1, b.z, 16, { speed: 2.4, up: 1.6, life: 0.7, r: 0.6 }); };
+  hogs.onCrash = (hits, b) => { for (const h of hits) dust.emit(h.x, h.y, h.z, 18, { speed: 2.8, up: 3.6, life: 0.9, size: 0.55, r: 0.6, col: { r: Math.min(1, h.c.r * 1.35 + 0.05), g: Math.min(1, h.c.g * 1.35 + 0.08), b: Math.min(1, h.c.b * 1.2) } });
+    kick.kick(4.5, 0.07); sfx('crash'); combo.add('crash'); };
+  hogs.onBail = () => { splashJuice(true, player.pos, player.water.level); sfx('splash', 0.9); showToast("Sploosh! Hogs don't swim. It trots back to the bank"); };
+  hogs.onBlock = () => { sfx('grunt', 0.8); if (hogToastT <= 0) { hogToastT = 6; showToast('Too steep or rocky for the hog'); } };
+}
+function hogAct() {
+  const c = hogs.context;
+  if (c === 'feed') { const kind = loop.takeFruit(); if (kind) hogs.feed(kind); }
+  else if (c === 'ride') { if (hogs.mount()) showToast('Hold on! Sprint to charge · E to hop off'); }
+  else if (c === 'locked') { showToast('🐗 Reach the Shack to tame boars'); hogs.stats.hints++; }
+  else if (c === 'nofruit') showToast('Find a guava or mountain apple to win it over');
+}
+function hogJuice(dt) {
+  if (hogToastT > 0) hogToastT -= dt;
+  if (hogs.hint) { if (hogHintT <= 0) { hogHintT = 10; hogs.stats.hints++; showToast('🐗 Reach the Shack to tame boars'); } }
+  if (hogHintT > 0) hogHintT -= dt;
+  if (heartsT > 0) { heartsT -= dt; const h = hogs.heartsAt, hp = tmpV.set(h.x, h.y + (1.6 - heartsT) * 0.5, h.z).project(camera);
+    heartsEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; if (heartsT <= 0) heartsEl.classList.remove('show'); }
+  if (!hogs.riding) return;
+  const b = hogs.tame, v = b.v, fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
+  kick.kick(2 + 5 * Math.min(1, Math.max(0, (v - 2.5) / 4.5)), 0);   // sustained FOV push with speed
+  if (v > 2.2 && Math.random() < v / 7) dust.emit(b.x - fx * 0.7, b.y + 0.08, b.z - fz * 0.7, 1 + (v > 5.5 ? 1 : 0), { speed: 0.9, up: 1.1, life: 0.6, r: 0.35, dir: { x: -fx * 0.3, z: -fz * 0.3 } });
+  const w = player.water; if (w.depth > 0.12 && v > 1 && Math.random() < 0.6) spray.emit(b.x + fx * 0.5, w.level + 0.05, b.z + fz * 0.5, 3, { speed: 1.6, up: 3.2, life: 0.6, r: 0.5 });
+  const ph = Math.floor(b.phase / Math.PI); if (ph !== hoofPh) { hoofPh = ph; if (v > 1) sfx('hooves', v / 7); }
+}
+
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
@@ -516,22 +561,37 @@ function step(dt, draw = true) {
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
   const anyInput = Math.hypot(inp.f, inp.s) > 0.1 || actionQueued || jumpQueued || slideQueued;
   heroAnim.pre();
-  if (actionQueued) { actionQueued = false; if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
-  if (jumpQueued) { jumpQueued = false; if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
-  if (slideQueued) { slideQueued = false; if (!swings.active) moves.slide(); }
-  swings.blocked = moves.active;
-  if (swings.active) swings.update(dt, mv);
+  if (actionQueued) { actionQueued = false;
+    if (hogs && hogs.riding) hogs.dismount();
+    else if (hogs && hogs.context && !swings.near && !swings.active && !moves.active) hogAct();
+    else if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
+  const riding = !!(hogs && hogs.riding);
+  if (jumpQueued) { jumpQueued = false; if (riding) { /* no jumping off a galloping hog */ } else if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
+  if (slideQueued) { const src = slideQueued; slideQueued = false; if (!swings.active && !riding) { if (src !== true && moves.mode !== 'slide' && !moves.canSlide()) { /* not a slide slope: C / the Slide button just crouch-sneaks */ } else moves.slide(); } }
+  player.sneak = !!inp.sneak && !riding && !moves.active && !swings.active;
+  swings.blocked = moves.active || riding;
+  if (riding) {
+    hogs.time = time; hogs.ride(dt, mv, !!inp.sprint);
+    if (hogs.riding) { const b = hogs.tame; charMesh.position.set(b.x, b.y + b.bob + 0.04, b.z); charMesh.rotation.y = b.yaw; }
+    swings.update(dt, mv);
+  }
+  else if (swings.active) swings.update(dt, mv);
   else if (moves.active) { moves.update(dt, mv); swings.update(dt, mv); }
   else { player.update(dt, mv, !!inp.sprint && !(loop && loop.noSprint)); swings.update(dt, mv); }
-  heroAnim.post(dt, { state: player.state, speed: player.speed, input: anyInput, move: moves.active ? moves.mode : '', kind: moves.kind, swing: swings.active });
+  const rideNow = !!(hogs && hogs.riding);
+  heroAnim.post(dt, { state: player.state, speed: player.speed, input: anyInput, move: moves.active ? moves.mode : '', kind: moves.kind, swing: swings.active,
+    ride: rideNow, rideBob: rideNow ? hogs.tame.bob : 0, rideLean: rideNow ? Math.min(1, hogs.tame.v / CHARGE_V) : 0 });
   if (fallsView && !fallsViewDone && Math.hypot(player.pos.x - fallsView.x, player.pos.z - fallsView.z) < 10) { fallsViewDone = true; heroAnim.queue('tada'); }
-  dog.update(dt, { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters });
+  dog.update(dt, { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters,
+    ride: rideNow ? { x: hogs.tame.x, z: hogs.tame.z, yaw: hogs.tame.yaw, v: hogs.tame.v } : null });
+  if (hogs) { hogs.update(dt, { pos: player.pos, facing: player.facing, state: player.state, sneak: player.state === 'Sneaking' || player.state === 'Crouching', camp: loop ? loop.save.camp : TAME_CAMP, fruit: loop ? loop.fruit : 1, time, riding: hogs.riding }); hogJuice(dt); }
+  if (player.sprintSwim && (swimSplashT -= dt) <= 0) { swimSplashT = 0.18; const f = player.facing; spray.emit(player.pos.x + Math.sin(f) * 0.7, player.water.level + 0.05, player.pos.z + Math.cos(f) * 0.7, 7, { speed: 1.7, up: 3.6, life: 0.6, r: 0.45 }); }
   if (swings.site) dogSwingSite = swings.site; else if (!swings.active) dogSwingSite = null;
   roosters.update(dt, player.pos);
   if (barkT > 0) { barkT -= dt; const hp = dog.headWorld(tmpV).add(UP_BARK).project(camera); barkEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; barkEl.classList.toggle('show', barkT > 0 && hp.z < 1); } else if (barkEl.classList.contains('show')) barkEl.classList.remove('show');
   player.xpMult = combo.mult;
   combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
-  if (loop) { loop.update(dt, { time, air: moves.mode === 'air' || swings.mode === 'air', swing: swings.active, sprint: player.state === 'Running' }); loopUI.update(dt); }
+  if (loop) { loop.update(dt, { time, air: moves.mode === 'air' || swings.mode === 'air', swing: swings.active, sprint: player.state === 'Running' || player.sprintSwim, ride: rideNow }); loopUI.update(dt); }
   if (comboLostT > 0) { comboLostT -= dt; if (comboLostT <= 0 && combo.count < 2) comboEl.className = ''; }
   // juice: slide dust + scrape, stretch while flying, particles
   if (moves.mode === 'slide') {
@@ -553,7 +613,9 @@ function step(dt, draw = true) {
   river.update(time, { inWater: pw.depth > 0.15, level: pw.level, x: player.pos.x, z: player.pos.z, speed: player.speed });
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
+  if (jungle && loop) { const P = loop.save.pouch; jungle.fruitWant.guava = (P.guava || 0) < 5; jungle.fruitWant.apple = (P.apple || 0) < 5; }
   if (jungle) for (const pk of jungle.update(dt, time, player.pos, camera)) junglePick(pk);
+  if (hogs) { camera.updateMatrixWorld(); hogs.draw(camera); }
   if (landmarks) landmarks.update(camera);
   if (rocks) rocks.update(dt, camera, time);
   // the jungle's triangle share pays for what is drawn on top of it: boulders (phone tier) and the landmark area you are in (both tiers)
@@ -572,7 +634,12 @@ function step(dt, draw = true) {
     const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 6000 : 12000;
     if (stats.triangles > hiT) phoneCut = Math.min(cap, phoneCut + Math.min(1500, stats.triangles - hiT + 500)); // capped: the jungle keeps at least its far shell
     else if (stats.triangles < loT && phoneCut > 0) phoneCut = Math.max(0, phoneCut - 250);
-    if (quality === 'low') { if (stats.calls > 31 && jungle.birdsOn) jungle.setBirds(false); else if (stats.calls < 30 && !jungle.birdsOn) jungle.setBirds(true); }
+    if (quality === 'low') {
+      // v0.12: one step at a time (soaring birds, then the wild boars, your own hog always shows, then the roosters, last the hiker's ink outline), and a step
+      // only comes back when the calls it freed fit under 31 again, so the governor never flickers back over budget
+      if (govMeasure) { govCost[govLevel] = Math.max(1, govMeasure - stats.calls); govMeasure = 0; }
+      else if (stats.calls > 31 && govLevel < (hogs ? 4 : 1)) { govMeasure = stats.calls; setGov(++govLevel); }
+      else if (govLevel > 0 && stats.calls + govCost[govLevel] <= 31) setGov(--govLevel); }
   }
   updateHud(dt);
 }
@@ -644,6 +711,8 @@ function demHooks() {
 
 // v0.8: ripe mangoes (walk under the tree) and fallen java plums are food; shells go to a tally
 function junglePick(pk) {
+  if (pk.pouch) { if (loop) loop.addPouch(pk.kind); const n = loop ? loop.save.pouch[pk.kind] : 1; player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food);
+    showToast((pk.kind === 'guava' ? '🍈 Guava' : '🍎 Mountain apple') + ' in your pouch (' + n + '/5)'); return; }
   if (pk.food) { player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food); if (player.stamina > 0) player.exhausted = false; }
   const p = jungle.stats().picked;
   showToast(pk.kind === 'mango' ? 'Ripe mango! +' + pk.food + ' stamina' : pk.kind === 'javaplum' ? 'Java plum snack +' + pk.food + ' stamina' : 'Seashell! ' + p.shells + ' in your tally');
@@ -712,9 +781,31 @@ window.__game = {
     for (let i = 0; i < Math.round(seconds * 30); i++) { p.update(1 / 30, { x: dir, z: 0 }, false); states.add(p.state); minSt = Math.min(minSt, p.stamina); }
     return { rise: p.pos.y - y0, states: [...states], maxClimb: p.maxClimb, stamina: p.stamina, minStamina: minSt };
   },
+  // v0.12: real swim code on a synthetic still-water pool (no current, no shore): speed + stamina per second
+  simulateSwim({ sprint = false, mask = false, seconds = 3, stamina = STAMINA_MAX, swimLv = 1 }) {
+    const p = new Player(buildHero(grad, 'low'), () => -3, { x0: -1e4, x1: 1e4, z0: -1e4, z1: 1e4 });
+    p.waterAt = () => ({ depth: 3, level: 0, kind: 'river', cur: 0, fx: 0, fz: 0, bx: 0, bz: 0 });
+    p.gear = { ...p.gear, swimMul: mask ? 1.6 : 1 }; p.skills.Swimming.lv = swimLv; p.spawn(100, 0); p.stamina = stamina;
+    const x0 = p.pos.x, n = Math.round(seconds * 30), states = new Set(); let ss = false;
+    for (let i = 0; i < n; i++) { p.update(1 / 30, { x: 1, z: 0 }, sprint); states.add(p.state); ss = ss || p.sprintSwim; }
+    return { speed: (p.pos.x - x0) / seconds, drain: (stamina - p.stamina) / seconds, states: [...states], sprintSwim: ss, phase: p.phase / seconds };
+  },
+  hogs: hogs && {
+    get list() { return hogs.boars.map((b) => ({ i: b.i, x: b.x, y: b.y, z: b.z, yaw: b.yaw, mode: b.mode, aware: b.aware, v: b.v, d: b.d, active: b.active, home: { x: b.home.x, z: b.home.z, lc: b.home.lc } })); },
+    get stats() { return { ...hogs.stats }; }, get context() { return hogs.context; }, get riding() { return hogs.riding; }, get hint() { return hogs.hint; },
+    get tame() { return hogs.tame ? hogs.tame.i : -1; }, get drawn() { return hogs.drawn; }, get visible() { return hogs.mesh.visible; }, get tris() { return hogs.tris; }, get hidden() { return hogs.hidden; },
+    get speed() { return hogs.speed; }, get charging() { return hogs.charging; }, get lastCrash() { return hogs.lastCrash; }, get heartsShown() { return heartsEl.classList.contains('show'); },
+    get prompt() { return promptEl.classList.contains('show') ? promptEl.textContent.trim() : ''; }, get grabLabel() { return grabBtn.classList.contains('show') ? grabBtn.textContent : ''; },
+    RIDE_V, CHARGE_V, HOG_MAX_V, TAME_CAMP, NOISE, SNEAK, SPRINT, SWIM, SPRINT_SWIM,
+    // put boar i somewhere (facing yaw), calm
+    place(i, x, z, yaw = 0) { const b = hogs.boars[i]; b.x = x; b.z = z; b.y = ground(x, z); b.yaw = yaw; b.mode = b === hogs.tame ? 'tame' : 'root'; b.aware = 0; b.v = 0; b.wx = x; b.wz = z; b.wT = 99; b.home = { ...b.home, x, z }; },
+    brushSpots(x, z, R) { return jungle.brushSpots(x, z, R); }, fruitTrees(x, z, R) { return jungle.fruitTrees(x, z, R); },
+    get trampled() { return jungle.trampled; },
+    rockAt(x, z) { return hogs.rockAt(x, z); }, slopeDeg(x, z) { return hogs.slopeDeg(x, z); },
+  },
   cam,
   setVirtualInput(v) { virtual = v; },
-  teleport(x, z) { swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); placeCamera(0, true); },
+  teleport(x, z) { if (hogs && hogs.riding) hogs.riding = false; swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); combo.end('teleport'); player.spawn(x, z); placeCamera(0, true); },
   press(name) { if (name === 'jump' || name === 'dive') jumpQueued = true; else if (name === 'slide') slideQueued = true; else if (name === 'grab') actionQueued = true; },
   get move() { return { mode: moves.mode, kind: moves.kind, diving: moves.diving, vel: { x: moves.vel.x, y: moves.vel.y, z: moves.vel.z }, slideSpeed: moves.slideSpeed, last: moves.last, diveAvailable: moves.diveAvailable(), canSlide: moves.canSlide() }; },
   get combo() { return { count: combo.count, mult: combo.mult, timer: combo.timer, best: combo.best, lost: combo.lostCount, moves: [...combo.moves], shown: comboEl.classList.contains('show'), text: comboEl.textContent.replace(/\s+/g, ' ').trim() }; },
@@ -762,7 +853,10 @@ window.__game = {
   },
   loop: loop && {
     get checkpoints() { return loop.cps.map((c) => ({ i: c.i, k: c.k, name: c.name, x: c.x, z: c.z, tx: c.tx, tz: c.tz })); },
-    get stretches() { return loop.stretches.map((s) => ({ i: s.i, len: s.len, par: s.par, from: s.from.i, to: s.to.i, minTime: s.minTime, marks: s.marks.map((m) => ({ x: m.x, z: m.z, k: m.k })) })); }, get cleaned() { return loop.cleaned; },
+    get pouch() { return { ...loop.save.pouch }; }, addPouch(k, n = 1) { let a = 0; for (let i = 0; i < n; i++) a += loop.addPouch(k) ? 1 : 0; return a; },
+    // anti-cheat probe: bank a run of stretch i with a given time, on foot or mounted, all checkpoints passed
+    testRun(i, time, mounted = false) { loop.startRun(i); loop.run.time = time; loop.run.mounted = mounted; loop.run.next = loop.stretches[i].marks.length; return loop.finishRun(); },
+    get stretches() { return loop.stretches.map((s) => ({ i: s.i, len: s.len, par: s.par, from: s.from.i, to: s.to.i, minTime: s.minTime, hogMinTime: s.hogMinTime, marks: s.marks.map((m) => ({ x: m.x, z: m.z, k: m.k })) })); }, get cleaned() { return loop.cleaned; },
     get run() { return loop.run && { ...loop.run, items: { ...loop.run.items } }; }, get last() { return loop.lastResult; },
     get save() { return JSON.parse(JSON.stringify(loop.save)); }, get stored() { return localStorage.getItem(LOOP_KEY); },
     get items() { return loop.items.map((it) => ({ kind: it.kind, x: it.x, y: it.y, z: it.z, s: it.s, rare: it.rare || '', got: it.got, dailyOnly: !!it.dailyOnly })); },

@@ -1031,6 +1031,99 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(rows.every((r) => r.calls <= 31 && r.tris <= 97000) && ph.log.length === 0, '390 low phone budget at the landmarks: ' + rows.map((r) => r.id + ' ' + r.calls + '/' + r.tris).join(', ') + ' (≤31 calls, ≤97k tris)');
     await ph.ctx.close();
   }
+  // ---------- v0.12 hog rider + sprint-swim ----------
+  console.log('v0.12 wild boars, taming, hog rider, hog-run anti-cheat, sprint-swim');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1&quality=high&terrain=dem');
+    await page.evaluate(() => { const g = window.__game;
+      window.__st = (n, inp) => { for (let i = 0; i < n; i++) { if (inp) g.setVirtualInput(typeof inp === 'function' ? inp(i) : inp); g.advance(1 / 30, 1, false); } g.setVirtualInput(null); };
+      window.__sneakTo = (bi, stop = 2.2) => { const H = g.hogs; let k = 0; while (H.list[bi].d > stop && k < 400 && H.list[bi].mode !== 'flee') { const b = H.list[bi], P = g.pos; g.cam.yaw = Math.atan2(b.x - P.x, b.z - P.z); window.__st(1, { f: 1, s: 0, sneak: true }); k++; } return k; }; });
+    const A = await page.evaluate(() => { const g = window.__game, H = g.hogs, L = g.loop, st = window.__st, r = {};
+      r.homes = H.list.map((b) => b.home.lc); r.tris = H.tris;
+      const b = H.list[1], yaw = b.yaw; L.setCamp(0); L.addPouch('guava', 1);
+      g.teleport(b.x - Math.sin(yaw) * 8, b.z - Math.cos(yaw) * 8); st(10); r.hint = H.hint; r.hints = H.stats.hints; r.toast = document.getElementById('toast').textContent;
+      H.place(1, b.x, b.z, yaw); g.teleport(b.x - Math.sin(yaw) * 6, b.z - Math.cos(yaw) * 6); window.__sneakTo(1); r.lockedCtx = H.context; g.press('grab'); st(3, { f: 0, s: 0, sneak: true }); r.tameLocked = H.tame;
+      // walking (not sneaking) up from behind: it hears you and bolts
+      H.place(1, b.x, b.z, yaw); g.teleport(b.x - Math.sin(yaw) * 5, b.z - Math.cos(yaw) * 5); g.cam.yaw = yaw; const modes = new Set();
+      for (let i = 0; i < 60; i++) { st(1, { f: 1, s: 0 }); modes.add(H.list[1].mode); if (H.list[1].mode === 'flee') break; } r.walkModes = [...modes];
+      // the Shack: sneak up from behind, feed, tame
+      L.setCamp(2); H.place(1, b.x, b.z, yaw); g.teleport(b.x - Math.sin(yaw) * 6, b.z - Math.cos(yaw) * 6); st(2);
+      const t0 = g.pos; st(30, { f: 0, s: 0, sneak: true }); r.sneakState = g.state;
+      g.cam.yaw = Math.atan2(b.x - g.pos.x, b.z - g.pos.z); const p0 = g.pos; st(30, { f: 1, s: 0, sneak: true }); const p1 = g.pos; r.sneakSpeed = Math.hypot(p1.x - p0.x, p1.z - p0.z); r.sneakMoving = g.state;
+      window.__sneakTo(1); r.feedMode = H.list[1].mode; r.feedCtx = H.context; r.prompt = H.prompt; r.d = H.list[1].d;
+      g.press('grab'); st(2, { f: 0, s: 0, sneak: true }); r.tame = H.tame; r.hearts = H.heartsShown; r.pouch = L.pouch;
+      st(30); r.rideCtx = H.context; g.press('grab'); st(2); r.riding = H.riding; r.state = g.state; r.grab = H.grabLabel;
+      return r; });
+    ok(A.homes.length >= 5 && A.homes.every(Boolean) && A.tris <= 300, A.homes.length + ' boar homes, all in alien forest / shrubland on the land-cover map; one shared ' + A.tris + '-triangle boar mesh');
+    ok(A.hint && A.hints >= 1 && A.lockedCtx === 'locked' && A.tameLocked === -1, 'Shack gate: before the Shack the hint shows ("Reach the Shack to tame boars") and feeding does nothing (context ' + A.lockedCtx + ')');
+    ok(A.walkModes.includes('flee'), 'walking up from behind: the boar hears you and bolts (' + A.walkModes.join(' → ') + ')');
+    ok(A.sneakState === 'Crouching' && A.sneakMoving === 'Sneaking' && Math.abs(A.sneakSpeed - 0.85) < 0.1, 'crouch-sneak: hold C → Crouching / Sneaking at ' + A.sneakSpeed.toFixed(2) + ' m/s');
+    ok(A.feedMode !== 'flee' && A.feedCtx === 'feed' && /feed/.test(A.prompt) && A.tame === 1 && A.hearts && A.pouch.guava === 0, 'taming: sneaked to ' + A.d.toFixed(1) + ' m without spooking it, "' + A.prompt + '", fed the guava → tamed with hearts, pouch empty');
+    ok(A.rideCtx === 'ride' && A.riding && A.state === 'Riding' && A.grab === 'Hop off', 'mount: the tame hog follows, E rides it (state ' + A.state + ', touch button "' + A.grab + '")');
+    // speed on the flat beach behind the camp, time-averaged; then a charge
+    const S = await page.evaluate(() => { const g = window.__game, H = g.hogs, d = g.dem, st = window.__st, r = {};
+      const a = d.trailPoint(8), b = d.trailPoint(40); g.teleport(a.x, a.z); H.place(H.tame, a.x + 1.2, a.z, Math.atan2(b.x - a.x, b.z - a.z)); st(2); g.press('grab'); st(2); r.mounted = H.riding;
+      const steer = (i, sprint) => { const ar = d.trailArc(g.pos.x, g.pos.z), q = d.trailPoint(Math.round((ar ? ar.s : 0) / 2) + 6); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); return { f: 1, s: 0, sprint }; };
+      st(45, (i) => steer(i, false)); const d0 = H.stats.rideDist, t0 = H.stats.rideTime; st(60, (i) => steer(i, false)); r.avg = (H.stats.rideDist - d0) / (H.stats.rideTime - t0);
+      const m0 = H.stats.maxSpeed; st(2, (i) => steer(i, true)); r.charging = H.charging; st(40, (i) => steer(i, false)); r.max = H.stats.maxSpeed; r.charges = H.stats.charges;
+      r.barks = g.dog.stats.rideBarks || 0; r.dogDist = g.dog.dist; r.fov = g.fx.fovKick; r.dust = g.fx.dust; r.sprint = H.SPRINT; r.top = H.CHARGE_V; return r; });
+    ok(S.mounted && S.avg > S.sprint * 1.3 && S.avg <= 6.2, 'mounted speed (time-averaged over 2 s from the beach): ' + S.avg.toFixed(2) + ' m/s vs ' + S.sprint + ' m/s on-foot sprint');
+    ok(S.charges === 1 && S.max > 6.4 && S.max <= S.top + 0.3, 'charge burst: peak ' + S.max.toFixed(2) + ' m/s (cap ' + S.top + ')');
+    ok(S.barks >= 1 && S.dogDist < 10 && S.fov > 1, 'the dog runs alongside (' + S.dogDist.toFixed(1) + ' m) barking ' + S.barks + '×; FOV kick ' + S.fov.toFixed(1) + '°');
+    const B = await page.evaluate(() => { const g = window.__game, H = g.hogs, st = window.__st, r = {};
+      // brush: aim at the nearest crashable plant
+      const sp = H.brushSpots(g.pos.x, g.pos.z, 30).filter((q) => q.dist > 5 && !H.rockAt(q.x, q.z) && g.water(q.x, q.z).depth === 0);
+      const t = sp[0]; r.target = t && t.kind; const c0 = H.stats.crashes, tr0 = H.trampled;
+      for (let i = 0; i < 150 && t; i++) { g.cam.yaw = Math.atan2(t.x - g.pos.x, t.z - g.pos.z); st(1, { f: 1, s: 0 }); if (H.stats.crashes > c0) break; }
+      r.crashes = H.stats.crashes - c0; r.lc = H.lastCrash; r.trampled = H.trampled - tr0; r.dust = g.fx.dust; r.riding = H.riding; return r; });
+    ok(B.crashes >= 1 && B.lc && B.lc.after < B.lc.before && B.trampled >= 1 && B.dust > 0, 'brush crash through a ' + B.target + ': trampled flat with a leaf burst, speed ' + (B.lc ? B.lc.before.toFixed(2) + ' → ' + B.lc.after.toFixed(2) : '?') + ' m/s');
+    const R = await page.evaluate(() => { const g = window.__game, H = g.hogs, d = g.dem, Rk = g.rocks, st = window.__st;
+      const cand = Rk.rocks.filter((r) => r.R >= 1.2 && r.top - d.groundAt(r.x, r.z) > 0.8 && r.kind !== 'talus').map((r) => ({ r, a: d.trailArc(r.x, r.z, 40) })).filter((q) => q.a).sort((a, b) => a.a.s - b.a.s);
+      for (const { r } of cand.slice(0, 20)) {
+        let sp = null; for (let a = 0; a < 6.28; a += 0.39) { const x = r.x + Math.sin(a) * (r.R + 4), z = r.z + Math.cos(a) * (r.R + 4); if (g.water(x, z).depth > 0 || H.rockAt(x, z) || H.slopeDeg(x, z) > 12 || Math.abs(d.groundAt(x, z) - d.groundAt(r.x, r.z)) > 1) continue; sp = { x, z }; break; }
+        if (!sp) continue;
+        g.teleport(sp.x + 1.3, sp.z); H.place(H.tame, sp.x, sp.z, Math.atan2(r.x - sp.x, r.z - sp.z)); st(2); g.press('grab'); st(1); if (!H.riding) continue;
+        const b0 = H.stats.blocked; let minD = 99; for (let i = 0; i < 90; i++) { g.cam.yaw = Math.atan2(r.x - g.pos.x, r.z - g.pos.z); st(1, { f: 1, s: 0 }); minD = Math.min(minD, Math.hypot(g.pos.x - r.x, g.pos.z - r.z)); }
+        return { R: r.R, H: r.top - d.groundAt(r.x, r.z), minD, blocked: H.stats.blocked - b0, riding: H.riding };
+      } return null; });
+    ok(!!R && R.blocked > 0 && R.minD > R.R * 0.6 && R.riding, 'boulder: the hog stops at a ' + (R ? R.H.toFixed(1) : '?') + ' m boulder (closest ' + (R ? R.minD.toFixed(1) : '?') + ' m from its centre, radius ' + (R ? R.R.toFixed(1) : '?') + ' m), never climbs it');
+    const W = await page.evaluate(() => { const g = window.__game, H = g.hogs, d = g.dem, st = window.__st;
+      const pools = d.pools.filter((p) => p.kind === 'pool' && p.depth > 1.3).sort((a, b) => b.depth - a.depth);
+      for (const p of pools) {
+        let sp = null; for (let a = 0; a < 6.28; a += 0.26) { const x = p.x + Math.sin(a) * (p.r + 3), z = p.z + Math.cos(a) * (p.r + 3); if (g.water(x, z).depth > 0 || H.rockAt(x, z)) continue; sp = { x, z }; break; }
+        if (!sp) continue;
+        g.teleport(sp.x, sp.z + 1.3); H.place(H.tame, sp.x, sp.z, Math.atan2(p.x - sp.x, p.z - sp.z)); st(2); g.press('grab'); st(1); if (!H.riding) continue;
+        const bl0 = H.stats.bails, states = new Set();
+        for (let i = 0; i < 240 && H.riding; i++) { g.cam.yaw = Math.atan2(p.x - g.pos.x, p.z - g.pos.z); st(1, { f: 1, s: 0 }); }
+        st(3); const hb = H.list[H.tame]; states.add(g.state);
+        return { bails: H.stats.bails - bl0, riding: H.riding, state: g.state, hogDepth: g.water(hb.x, hb.z).depth, depth: p.depth };
+      } return null; });
+    ok(!!W && W.bails === 1 && !W.riding && /Swimming|Wading/.test(W.state) && W.hogDepth < 0.3, 'swim-depth water: the hog bails you off (' + (W ? W.state : '?') + ') and goes back to the bank (its depth ' + (W ? W.hogDepth.toFixed(2) : '?') + ' m)');
+    const C = await page.evaluate(() => { const L = window.__game.loop, s = L.stretches[0], r = {};
+      r.len = s.len; r.min = s.minTime; r.hmin = s.hogMinTime;
+      const foot = L.testRun(0, s.minTime * 0.95, false), hogOk = L.testRun(0, s.minTime * 0.8, true), hogFast = L.testRun(0, s.hogMinTime * 0.9, true);
+      r.foot = foot.rejected; r.hogOk = { rej: hogOk.rejected || '', mounted: hogOk.mounted, stars: hogOk.stars, unl: hogOk.unlocked.length, newBest: hogOk.newBest }; r.hogFast = hogFast.rejected;
+      const sv = L.save; r.best0 = sv.best[0] || null; r.hogBest0 = sv.hogBest[0] || null; return r; });
+    ok(C.foot === 'fast' && C.hogOk.rej === '' && C.hogOk.mounted && C.hogOk.stars === 0 && C.hogOk.unl === 0 && C.hogFast === 'fast' && !C.best0 && C.hogBest0 && Math.abs(C.hmin - C.len / 9) < 0.01,
+      'hog-run anti-cheat: a ' + (C.min * 0.8).toFixed(1) + ' s mounted run of stretch 1 banks on the hog board only (no foot best, stars or unlocks); under ' + C.hmin.toFixed(1) + ' s (len / 9 m/s) is rejected; foot floor stays ' + C.min.toFixed(1) + ' s');
+    const SW = await page.evaluate(() => { const g = window.__game; return [g.simulateSwim({}), g.simulateSwim({ sprint: true }), g.simulateSwim({ mask: true }), g.simulateSwim({ sprint: true, mask: true }), g.simulateSwim({ sprint: true, stamina: 0 })]; });
+    const [s0, s1, s2, s3, s4] = SW;
+    ok(Math.abs(s0.speed - 0.9) < 0.02 && Math.abs(s1.speed - 1.35) < 0.02 && s1.sprintSwim && !s0.sprintSwim && s1.phase > s0.phase * 1.5, 'sprint-swim: ' + s0.speed.toFixed(2) + ' → ' + s1.speed.toFixed(2) + ' m/s (×1.5), faster stroke');
+    ok(Math.abs(s1.drain - 16) < 0.5 && Math.abs(s0.drain - 6) < 0.5 && Math.abs(s4.speed - 0.45) < 0.05, 'sprint-swim drains like running (' + s1.drain.toFixed(1) + '/s vs ' + s0.drain.toFixed(1) + '/s); winded = no sprint stroke (' + s4.speed.toFixed(2) + ' m/s)');
+    ok(Math.abs(s2.speed - 1.44) < 0.02 && Math.abs(s3.speed - 2.16) < 0.03 && s3.speed < 6.5, 'dive mask stacks: ' + s2.speed.toFixed(2) + ' m/s, with sprint ' + s3.speed.toFixed(2) + ' m/s (still far under the 6.5 m/s foot cap)');
+    ok(log.length === 0, 'hog rider: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+    // phone budget while riding with the dog alongside (390 low)
+    const ph = await open(browser, 390, 844, '?quality=low&terrain=dem&reset=1&manual=1', true);
+    const PB = await ph.page.evaluate(() => { const g = window.__game, H = g.hogs, L = g.loop, d = g.dem, rows = [];
+      L.setCamp(2); L.addPouch('guava', 1); const b = H.list[1]; g.teleport(b.x - 1.6, b.z); H.place(1, b.x, b.z, 0);
+      g.setVirtualInput({ f: 0, s: 0, sneak: true }); g.advance(1 / 30, 3, false); g.press('grab'); g.advance(1 / 30, 3, false); g.setVirtualInput(null); g.advance(1 / 30, 25, false); g.press('grab'); g.advance(1 / 30, 2, false);
+      for (let i = 0; i < 150; i++) { const ar = d.trailArc(g.pos.x, g.pos.z), q = d.trailPoint(Math.round((ar ? ar.s : 0) / 2) + 6); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 1, true);
+        if (i >= 30 && i % 20 === 0) rows.push({ calls: g.stats.calls, tris: g.stats.triangles }); }
+      g.setVirtualInput(null); return { riding: H.riding, rows }; });
+    ok(PB.riding && PB.rows.every((r) => r.calls <= 31 && r.tris <= 97000) && ph.log.length === 0, '390 low phone budget while riding with the dog: ' + PB.rows.map((r) => r.calls + '/' + r.tris).join(', ') + ' (≤31 calls, ≤97k tris)');
+    await ph.ctx.close();
+  }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

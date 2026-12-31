@@ -27,8 +27,8 @@ export function mountLoopUI(loop, o) {
   function showCard(res) {
     const s = loop.stretches[res.i];
     let h = '<div class="hd">' + (res.daily ? 'Daily Nāpali Run · ' : 'Stretch ' + (res.i + 1) + ' · ') + CP_NAMES[res.i] + ' → ' + CP_NAMES[res.i + 1] + '</div>' +
-      (res.rejected ? '<div class="miss">🌿 Missed a checkpoint, so this one doesn\'t count toward a best. Follow the trail all the way and it will.</div>' : '<div class="big">' + stars(res.stars) + '</div>') +
-      '<div class="row"><span>Time</span><b>' + fmtTime(res.time) + (res.newBest ? ' <em>best!</em>' : '') + '</b></div>' +
+      (res.rejected ? '<div class="miss">🌿 Missed a checkpoint, so this one doesn\'t count toward a best. Follow the trail all the way and it will.</div>' : res.mounted ? '<div class="miss hog">🐗 Hog run! It goes on its own board, not toward foot bests, stars or unlocks.</div>' : '<div class="big">' + stars(res.stars) + '</div>') +
+      '<div class="row"><span>' + (res.mounted ? 'Hog time' : 'Time') + '</span><b>' + fmtTime(res.time) + (res.newBest ? ' <em>' + (res.mounted ? 'hog best!' : 'best!') + '</em>' : '') + '</b></div>' +
       '<div class="row"><span>Best combo</span><b>×' + res.combo + '</b></div>' +
       '<div class="row"><span>Found</span><b>' + itemsLine(res.items) + '</b></div>' +
       '<div class="par">par ' + fmtTime(s.par) + ' · ★★ under ' + fmtTime(s.par * 1.3) + ' · ★★★ under par with a ×3 combo</div>';

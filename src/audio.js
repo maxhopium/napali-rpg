@@ -50,6 +50,12 @@ export function sfx(name, arg = 0) {
     case 'jump': osc('triangle', 260, 520, 0.12, 0.12, t); break;
     case 'chime': osc('sine', 1318, 1318, 0.22, 0.16 * (0.6 + arg), t); osc('sine', 1760, 1760, 0.34, 0.13 * (0.6 + arg), t + 0.07); osc('triangle', 2637, 2637, 0.2, 0.05 + 0.05 * arg, t + 0.13); break;
     case 'bark': for (const d of [0, 0.17]) { osc('square', 560, 240, 0.08, 0.16, t + d); burst('bandpass', 1300, 450, 2.2, 0.07, 0.32, t + d, 0.004); } break;
+    // v0.12 hog rider
+    case 'squeal': osc('sawtooth', 620, 1450, 0.11, 0.1, t); osc('sawtooth', 1450, 700, 0.2, 0.09, t + 0.1); osc('square', 1100, 900, 0.08, 0.04, t + 0.04); break;
+    case 'grunt': { const a = 0.4 + 0.6 * Math.min(1, arg); for (const d of [0, 0.14]) { osc('square', 120, 75, 0.1, 0.07 * a, t + d); burst('lowpass', 500, 140, 0.8, 0.09, 0.12 * a, t + d); } break; }
+    case 'crash': burst('bandpass', 2600, 700, 0.8, 0.32, 0.38, t, 0.005); burst('lowpass', 700, 150, 0.7, 0.18, 0.22, t); break;
+    case 'hearts': osc('sine', 880, 880, 0.12, 0.12, t); osc('sine', 1175, 1175, 0.14, 0.12, t + 0.1); osc('sine', 1568, 1568, 0.22, 0.1, t + 0.2); break;
+    case 'hooves': burst('lowpass', 420, 90, 0.9, 0.06, 0.12 * Math.min(1, 0.3 + arg), t, 0.003); break;
     case 'stumble': osc('square', 180, 120, 0.12, 0.06, t); osc('square', 150, 100, 0.12, 0.06, t + 0.13); break;
   }
 }

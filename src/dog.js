@@ -78,7 +78,7 @@ export class Dog {
     let tx = p.x, tz = p.z, cap = 1.6, face = null;
     const fx = Math.sin(h.facing), fz = Math.cos(h.facing);
     // roosters: bark at one that's close
-    if (this.barkT <= 0 && this.barkCd <= 0 && env.roosters && !this.paddling && !env.swing) {
+    if (this.barkT <= 0 && this.barkCd <= 0 && env.roosters && !this.paddling && !env.swing && !env.ride) {
       const r = env.roosters.nearest(p.x, p.z, 7);
       if (r) { this.barkT = 0.75; this.barkCd = 4; this.barkAt = r; this.barked = false; }
     }
@@ -86,6 +86,13 @@ export class Dog {
       this.state = 'bark'; this.barkT -= dt; face = Math.atan2(this.barkAt.x - p.x, this.barkAt.z - p.z);
       if (!this.barked && this.barkT < 0.62) { this.barked = true; this.stats.barks++; env.roosters.scare(this.barkAt, p.x, p.z); if (this.onBark) this.onBark(this); }
       cap = 0;
+    } else if (env.ride) {
+      // v0.12 hog rider: gallop alongside the hog, barking the whole way
+      const R = env.ride, s = this.side, rx = Math.cos(R.yaw), rz = -Math.sin(R.yaw);
+      this.state = 'run'; tx = R.x + rx * 1.9 * s - Math.sin(R.yaw) * 0.4; tz = R.z + rz * 1.9 * s - Math.cos(R.yaw) * 0.4;
+      cap = Math.min(10, Math.max(3, R.v * 1.3 + 2.5)); this.sideT = Math.max(this.sideT, 2);
+      this.rideBarkT = (this.rideBarkT ?? 0.8) - dt;
+      if (this.rideBarkT <= 0 && !this.paddling) { this.rideBarkT = 1.7 + Math.random() * 0.9; this.yap = 0.35; this.stats.barks++; this.stats.rideBarks = (this.stats.rideBarks || 0) + 1; if (this.onBark) this.onBark(this); }
     } else if (env.swing) {
       // wait at the launch deck while the hero swings
       this.state = 'wait'; const g = env.swing.grabAt, u = env.swing.u; tx = g.x - u.x * 1.4; tz = g.z - u.z * 1.4; cap = Math.max(2, Math.min(7, Math.hypot(tx - p.x, tz - p.z) * 1.5));
@@ -138,6 +145,7 @@ export class Dog {
     if (sit) { rootX = -0.5; rootY = -0.04; br = bl = -1.1; fr = fl = 0.5; headX = -0.15; }
     if (sniff) { headX = 0.55 + Math.sin(t * 15) * 0.07; chestX = 0.15; }
     if (bark) { const k = Math.max(0, Math.sin((0.75 - this.barkT) / 0.75 * Math.PI * 3)); headX = -0.35 * k; chestX = -0.08 * k; rootY = 0.01 * k; }
+    if (this.yap > 0) { this.yap -= dt; const k = Math.max(0, Math.sin((0.35 - this.yap) / 0.35 * Math.PI * 2)); headX -= 0.4 * k; }
     if (this.paddling) { headX = -0.35; }
     if (!sit && !sniff && !bark && v < 0.05) headX = -0.1 + Math.sin(t * 0.7) * 0.05;
     b[DI.root].position.y = 0.24 + rootY; b[DI.root].rotation.x = rootX;

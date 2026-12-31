@@ -74,11 +74,15 @@ export function shareText(d, res) {
 // flings and slides), and every stretch has ordered, invisible midpoint markers that must be passed in turn
 export const MAX_V = 6.5, MARK_R = 16;
 export const minTime = (len) => len / MAX_V;
-export function defaultSave() { return { v: LOOP_V, items: { amulet: 0, stone: 0, kukui: 0, shell: 0 }, camp: 0, gear: {}, best: {}, daily: {}, runs: 0 }; }
+// v0.12 hog rider: any run where you ride a hog is a "hog run". It goes on its own board (save.hogBest), never toward foot
+// bests, stars, unlocks or the daily, and it has its own floor: len / HOG_MAX_V (9 m/s = 7.2 m/s charge + downhill margin)
+export const HOG_MAX_V = 9.0, POUCH_MAX = 5;
+export const minTimeHog = (len) => len / HOG_MAX_V;
+export function defaultSave() { return { v: LOOP_V, items: { amulet: 0, stone: 0, kukui: 0, shell: 0 }, camp: 0, gear: {}, best: {}, daily: {}, runs: 0, hogBest: {}, pouch: { guava: 0, apple: 0 } }; }
 export function migrate(raw) {
   const s = defaultSave(); if (!raw || typeof raw !== 'object') return s;
   if (!raw.v) raw = { v: 1, items: raw.items || {}, camp: raw.camp || 0, gear: raw.gear || {}, best: raw.best || {}, daily: {}, runs: 0 }; // pre-versioned shape
-  return { ...s, ...raw, v: LOOP_V, items: { ...s.items, ...(raw.items || {}) } };
+  return { ...s, ...raw, v: LOOP_V, items: { ...s.items, ...(raw.items || {}) }, hogBest: { ...(raw.hogBest || {}) }, pouch: { ...s.pouch, ...(raw.pouch || {}) } };
 }
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -118,7 +122,7 @@ export class LoopGame {
       return { i, k, name: CP_NAMES[i], x: t.TX[k], z: t.TZ[k], tx: tx / l, tz: tz / l }; });
     this.stretches = Array.from({ length: NS }, (_, i) => i).map((i) => { const a = this.cps[i], b = this.cps[i + 1], len = t.TS[b.k] - t.TS[a.k];
       const marks = [0.25, 0.5, 0.75].map((f) => { const k = Math.round(a.k + (b.k - a.k) * f); return { k, x: t.TX[k], z: t.TZ[k] }; });
-      return { i, from: a, to: b, len, par: Math.round(len / 2.4 + 6), minTime: minTime(len), marks }; });
+      return { i, from: a, to: b, len, par: Math.round(len / 2.4 + 6), minTime: minTime(len), hogMinTime: minTimeHog(len), marks }; });
     // save
     this.save = this.load(); this.cleaned = this.sanitize();
     this.run = null; this.armed = -1; this.nearGate = -1; this.card = null; this.daily = dailyFor(hstDate(), NS); this.dailyArmed = false; this.lastResult = null;
@@ -130,6 +134,7 @@ export class LoopGame {
   sanitize() {
     let n = 0; const S = this.save;
     for (const k of Object.keys(S.best)) { const st = this.stretches[+k], b = S.best[k]; if (!st || !b || !(b.time >= st.minTime)) { delete S.best[k]; n++; } }
+    for (const k of Object.keys(S.hogBest)) { const st = this.stretches[+k], b = S.hogBest[k]; if (!st || !b || !(b.time >= st.hogMinTime)) { delete S.hogBest[k]; n++; } }
     for (const d of Object.keys(S.daily)) { const st = this.stretches[dailyFor(d, NS).stretch], b = S.daily[d]; if (!b || !(b.time >= st.minTime)) { delete S.daily[d]; n++; } }
     if (n) this.persist(); return n;
   }
@@ -232,16 +237,22 @@ export class LoopGame {
   // ---------- runs ----------
   startRun(i, daily = false) {
     this.respawn(i, daily);
-    this.run = { i, time: 0, combo: 0, items: {}, swings: 0, guava: 0, daily, sprinted: false, next: 0 };
+    this.run = { i, time: 0, combo: 0, items: {}, swings: 0, guava: 0, daily, sprinted: false, next: 0, mounted: false };
     this.save.runs++; this.persist(); if (this.onRun) this.onRun('start', this.run);
   }
   finishRun() {
     const r = this.run, s = this.stretches[r.i]; this.run = null;
     const combo = r.daily && this.daily.mod === 'swings' ? r.swings : r.combo;
-    const reject = r.next < s.marks.length ? 'missed' : r.time < s.minTime ? 'fast' : null;
+    const reject = r.next < s.marks.length ? 'missed' : r.time < (r.mounted ? s.hogMinTime : s.minTime) ? 'fast' : null;
     if (reject) { // fail-soft: items found stay found, but no best, stars, unlock or daily result
-      const res = { i: r.i, time: r.time, combo, stars: 0, items: r.items, newBest: false, unlocked: [], daily: r.daily, par: s.par, rejected: reject, marks: r.next + '/' + s.marks.length };
+      const res = { i: r.i, time: r.time, combo, stars: 0, items: r.items, newBest: false, unlocked: [], daily: r.daily, par: s.par, rejected: reject, marks: r.next + '/' + s.marks.length, mounted: r.mounted };
       this.persist(); this.lastResult = res; if (this.onRun) this.onRun('finish', res); return res;
+    }
+    if (r.mounted) { // hog run: its own board only
+      const hp = this.save.hogBest[r.i], hogNew = !hp || r.time < hp.time;
+      if (hogNew) this.save.hogBest[r.i] = { time: r.time, combo };
+      const res = { i: r.i, time: r.time, combo, stars: 0, items: r.items, newBest: hogNew, unlocked: [], daily: false, par: s.par, mounted: true };
+      this.persist(); this.lastResult = res; this.armed = r.i + 1; if (this.onRun) this.onRun('finish', res); return res;
     }
     const stars = computeStars(r.time, combo, s.par), prev = this.save.best[r.i];
     const wasUnlocked = this.stretches.map((q) => isUnlocked(this.save, q.i));
@@ -254,6 +265,10 @@ export class LoopGame {
     this.persist(); this.lastResult = res; this.armed = r.i + 1; if (this.onRun) this.onRun('finish', res);
     return res;
   }
+  // v0.12 fruit pouch (guava / mountain apple, up to 5 of each) for taming boars
+  addPouch(kind) { const p = this.save.pouch || (this.save.pouch = { guava: 0, apple: 0 }); if ((p[kind] || 0) >= POUCH_MAX) return false; p[kind] = (p[kind] || 0) + 1; this.persist(); return true; }
+  get fruit() { const p = this.save.pouch || {}; return (p.guava || 0) + (p.apple || 0); }
+  takeFruit() { const p = this.save.pouch || {}; const k = p.guava > 0 ? 'guava' : p.apple > 0 ? 'apple' : null; if (k) { p[k]--; this.persist(); } return k; }
   cancelRun(why) { const r = this.run; this.run = null; if (this.onRun) this.onRun('cancel', { ...r, why }); }
   // a tumble into a gully only costs the combo: timer, items and progress all stay
   onFall(drop) { this.gullies++; const had = this.combo.count; this.combo.end('gully'); if (this.onRun) this.onRun('gully', { drop, had }); }
@@ -292,6 +307,7 @@ export class LoopGame {
       const r = this.run, s = this.stretches[r.i];
       r.time += dt; r.combo = Math.max(r.combo, this.combo.count);
       if (ctx.sprint) r.sprinted = true;
+      if (ctx.ride) r.mounted = true;
       const m = s.marks[r.next]; if (m && Math.hypot(p.x - m.x, p.z - m.z) < MARK_R) r.next++;
       if (Math.hypot(p.x - s.to.x, p.z - s.to.z) < 4.5) this.finishRun();
       else if (k < s.from.k - 25) this.cancelRun('turned back');
@@ -310,6 +326,7 @@ export class LoopGame {
     if (I.food) this.player.stamina = Math.min(this.eff.staminaMax, this.player.stamina + I.food);
     const val = it.kind === 'amulet' ? (it.rare ? I.rareValue : I.value) : 1;
     if (!I.food) this.save.items[it.kind] = (this.save.items[it.kind] || 0) + val;
+    else it.pouched = this.addPouch(it.kind);
     if (it.kind === 'amulet') this.popping.push({ it, t: 0 });
     if (this.run) { this.run.items[it.kind] = (this.run.items[it.kind] || 0) + val; if (it.kind === 'guava') this.run.guava++; }
     this.persist(); this.sfx(it.kind === 'amulet' ? 'chime' : 'tick', it.rare ? 1 : 0.6); if (this.emit) this.emit(it); if (this.onPick) this.onPick(it);

@@ -470,8 +470,34 @@ export function buildJungle(o) {
   }
 
   // ---- picking: ripe mangoes (walk under the tree) and fallen java plums (a small snack); shells go to a tally ----
-  const picked = { mango: 0, javaplum: 0, shells: 0, shellKinds: {} };
-  const regrow = [];
+  const picked = { mango: 0, javaplum: 0, shells: 0, shellKinds: {}, guava: 0, apple: 0 };
+  const regrow = [], fruitRegrow = [];
+  const fruitWant = { guava: true, apple: true }; // v0.12: main.js turns a kind off while the fruit pouch is full
+  const nearIn = (ly, x, z, R, fn) => { const r = Math.ceil(R / BIN), bi = Math.floor(x / BIN), bj = Math.floor(z / BIN);
+    for (let i = bi - r; i <= bi + r; i++) for (let j = bj - r; j <= bj + r; j++) { const lst = ly.bins.get(i * 4096 + j); if (lst) for (const k of lst) fn(k); } };
+  // ---- v0.12 hog rider: brush the hog crashes through is trampled flat for a while (one refresh, no extra draw call) ----
+  const trampled = new Map();
+  function brushHit(x, z, r, t) {
+    const out = [];
+    nearIn(L.tuft, x, z, r + 1.5, (k) => { const b = k * 16, d = L.tuft.d, key = 'u' + k; if (trampled.has(key) || d[b + 4] < 0.45 || Math.hypot(d[b] - x, d[b + 2] - z) > r + d[b + 5] * 0.6 + 0.2) return;
+      trampled.set(key, { d, i: [[b + 4, d[b + 4]]], at: t + 40 }); out.push({ kind: 'tuft', x: d[b], y: d[b + 1] + d[b + 4] * 0.5, z: d[b + 2], h: d[b + 4], c: { r: d[b + 8], g: d[b + 9], b: d[b + 10] } }); d[b + 4] *= 0.3; });
+    nearIn(L.ros, x, z, r + 2, (k) => { const b = k * 20, d = L.ros.d, key = 'r' + k; if (trampled.has(key) || d[b + 4] + d[b + 6] > 2.6 || Math.hypot(d[b] - x, d[b + 2] - z) > r + d[b + 6] * 0.5) return;
+      trampled.set(key, { d, i: [[b + 6, d[b + 6]], [b + 7, d[b + 7]]], at: t + 40 }); out.push({ kind: 'ros', x: d[b], y: d[b + 1] + d[b + 6] * 0.5, z: d[b + 2], h: d[b + 6], c: { r: d[b + 8], g: d[b + 9], b: d[b + 10] } }); d[b + 6] *= 0.35; d[b + 7] *= 0.3; });
+    nearIn(L.tree, x, z, r + 3, (k) => { const b = k * 20, d = L.tree.d, key = 't' + k; if (trampled.has(key) || d[b + 4] + d[b + 7] > 3.4 || Math.hypot(d[b] - x, d[b + 2] - z) > r + d[b + 6] * 0.45) return;
+      trampled.set(key, { d, i: [[b + 7, d[b + 7]], [b + 6, d[b + 6]], [b + 4, d[b + 4]]], at: t + 40 }); out.push({ kind: 'shrub', x: d[b], y: d[b + 1] + d[b + 4] + d[b + 7] * 0.5, z: d[b + 2], h: d[b + 4] + d[b + 7], c: { r: d[b + 8], g: d[b + 9], b: d[b + 10] } });
+      d[b + 7] *= 0.45; d[b + 4] *= 0.6; d[b + 6] *= 1.1; });
+    if (out.length) dirty = true;
+    return out;
+  }
+  // brush the hog could crash through near a point (tests + receipts)
+  function brushSpots(x, z, R) { const out = [];
+    nearIn(L.tuft, x, z, R, (k) => { const b = k * 16, d = L.tuft.d; if (d[b + 4] >= 0.45 && !trampled.has('u' + k)) out.push({ kind: 'tuft', x: d[b], z: d[b + 2], h: d[b + 4], dist: Math.hypot(d[b] - x, d[b + 2] - z) }); });
+    nearIn(L.ros, x, z, R, (k) => { const b = k * 20, d = L.ros.d; if (d[b + 4] + d[b + 6] <= 2.6 && !trampled.has('r' + k)) out.push({ kind: 'ros', x: d[b], z: d[b + 2], h: d[b + 6], dist: Math.hypot(d[b] - x, d[b + 2] - z) }); });
+    nearIn(L.tree, x, z, R, (k) => { const b = k * 20, d = L.tree.d; if (d[b + 4] + d[b + 7] <= 3.4 && !trampled.has('t' + k)) out.push({ kind: 'shrub', x: d[b], z: d[b + 2], h: d[b + 4] + d[b + 7], dist: Math.hypot(d[b] - x, d[b + 2] - z) }); });
+    return out.filter((q) => q.dist <= R).sort((a, b) => a.dist - b.dist); }
+  // fruiting guava and mountain apple trees near a point (tests + receipts)
+  function fruitTrees(x, z, R) { const out = []; nearIn(L.tree, x, z, R, (k) => { const b = k * 20, d = L.tree.d, sp = d[b + 18]; if ((sp === KI.guava || sp === KI.mtnapple) && d[b + 14] > 0) out.push({ kind: sp === KI.guava ? 'guava' : 'apple', x: d[b], z: d[b + 2], r: Math.max(2.0, d[b + 6] * 0.5), dist: Math.hypot(d[b] - x, d[b + 2] - z) }); });
+    return out.filter((q) => q.dist <= R).sort((a, b) => a.dist - b.dist); }
   function tryPick(px, pz, t) {
     const out = [];
     const near = (ly, R, fn) => { const r = Math.ceil(R / BIN), bi = Math.floor(px / BIN), bj = Math.floor(pz / BIN);
@@ -482,6 +508,12 @@ export function buildJungle(o) {
       const r = d[b + 9] === 1 ? 1.4 : 1.1; if (Math.hypot(d[b] - px, d[b + 2] - pz) > r) return;
       d[b + 10] = 0; dirty = true;
       if (d[b + 9] === 1) { d[b + 11] = t + 180; picked.javaplum++; out.push({ kind: 'javaplum', food: 6 }); } else { d[b + 11] = 1e12; picked.shells++; out.push({ kind: 'shell', food: 0 }); } });
+    // v0.12: walk under a fruiting guava or mountain apple (ʻōhiʻa ʻai) to pick one into your pouch; it fruits again in 150 s
+    nearIn(L.tree, px, pz, 8, (k) => { const b = k * 20, d = L.tree.d, sp = d[b + 18]; if ((sp !== KI.guava && sp !== KI.mtnapple) || !(d[b + 14] > 0)) return;
+      const kind = sp === KI.guava ? 'guava' : 'apple'; if (!fruitWant[kind] || Math.hypot(d[b] - px, d[b + 2] - pz) > Math.max(2.0, d[b + 6] * 0.5)) return;
+      fruitRegrow.push({ b, at: t + 150, fw: d[b + 14] }); d[b + 14] = 0; dirty = true; picked[kind]++; fruitWant[kind] = false; out.push({ kind, food: 4, pouch: true }); });
+    for (let i = fruitRegrow.length - 1; i >= 0; i--) if (t > fruitRegrow[i].at) { L.tree.d[fruitRegrow[i].b + 14] = fruitRegrow[i].fw; fruitRegrow.splice(i, 1); dirty = true; }
+    for (const [key, e] of trampled) if (t > e.at) { for (const [i, v] of e.i) e.d[i] = v; trampled.delete(key); dirty = true; }
     for (let i = regrow.length - 1; i >= 0; i--) if (t > regrow[i].at) { const b = regrow[i].k * 20, d = L.tree.d, c = col(SPECIES.mango.fruit[0]); d[b + 11] = c.r; d[b + 12] = c.g; d[b + 13] = c.b; d[b + 19] = 1; regrow.splice(i, 1); dirty = true; }
     return out;
   }
@@ -544,5 +576,5 @@ export function buildJungle(o) {
   const lcAt = (x, z) => (LCD ? { code: LCD.code(x, z), group: LCD.group(x, z), ndvi: LCD.ndvi(x, z) } : null);
   // every placed plant as [x, z, speciesIndex] (receipts: top-down density map)
   const allPlants = () => { const out = []; for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18; for (let k = 0; k < ly.n; k++) { const b = k * ly.stride; out.push([Math.round(ly.d[b]), Math.round(ly.d[b + 2]), ly.d[b + ki]]); } } return out; };
-  return { lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  return { brushHit, brushSpots, fruitTrees, fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

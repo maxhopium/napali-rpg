@@ -185,7 +185,10 @@ export class HeroAnim {
     if (this.landT > 0) this.landT -= dt; if (this.crouchT > 0) this.crouchT -= dt;
 
     let mode = 'legacy';
-    if (hop) mode = 'jump';
+    if (c.ride) mode = 'ride';
+    else if (hop) mode = 'jump';
+    else if (grounded && c.state === 'Sneaking') mode = 'sneak';
+    else if (grounded && c.state === 'Crouching') mode = 'hunker';
     else if (this.crouchT > 0 && (c.move || (this.crouchT > 100 && grounded))) mode = 'crouch';
     else if (grounded && (c.state === 'Idle' || c.state === 'Walking' || c.state === 'Running')) mode = this.emote || (this.landT > 0 ? 'land' : c.state === 'Idle' ? 'idle' : c.state === 'Walking' ? 'walk' : 'run');
     this.mode = mode; this.anim = mode;
@@ -275,6 +278,23 @@ export class HeroAnim {
       const e = 0.42 - this.landT, env = e < 0.12 ? e / 0.12 : Math.max(0, 1 - (e - 0.12) / 0.3), a = env * this.landAmp;
       P.lRx = P.mRx = -0.55 * a; P.lKn = P.mKn = 0.15 + 1.1 * a; P.lFt = P.mFt = 0.12 * (1 - a);
       P.sx = 0.1 + 0.3 * a; P.hdx = 0.25 * a; P.aRx = P.bRx = -0.35 * a; P.aRz = -0.2 - 0.25 * a; P.bRz = 0.2 + 0.25 * a; P.aF = P.bF = -0.3 - 0.4 * a;
+    }
+    // v0.12: crouch-sneak (bent knees, low chest, hands ready), hunkered still, and astride the hog
+    if (mode === 'sneak') {
+      gait(false); const s = Math.sin(this.phase);
+      P.lRx -= 0.55; P.mRx -= 0.55; P.lKn += 0.85; P.mKn += 0.85; P.sx = 0.42; P.cx = 0.12; P.hdx = -0.32;
+      P.aRx = -0.5 + 0.15 * s; P.bRx = -0.5 - 0.15 * s; P.aRz = -0.28; P.bRz = 0.28; P.aF = P.bF = -0.95; P.hry *= 0.5;
+    }
+    if (mode === 'hunker') {
+      const br = Math.sin(TAU * t / 3);
+      P.lRx = P.mRx = -0.85; P.lKn = P.mKn = 1.55; P.lRz = -0.12; P.mRz = 0.12; P.lFt = P.mFt = 0.25;
+      P.sx = 0.38; P.cx = 0.08 + 0.02 * br; P.hdx = -0.3; P.aRx = P.bRx = -0.5; P.aRz = -0.35; P.bRz = 0.35; P.aF = P.bF = -1.0;
+    }
+    if (mode === 'ride') {
+      const b = c.rideBob || 0, k = c.rideLean || 0;
+      P.lRx = P.mRx = -1.0; P.lRz = -0.62; P.mRz = 0.62; P.lKn = P.mKn = 1.25; P.lFt = P.mFt = 0.35; P.footComp = 0.4;
+      P.hy = 0.12 - b * 0.6; P.sx = 0.28 + 0.25 * k + 2.2 * b; P.cx = 0.1; P.hdx = -0.28 - 0.15 * k;
+      P.aRx = P.bRx = -0.95 - 0.2 * k; P.aRz = -0.32; P.bRz = 0.32; P.aF = P.bF = -0.65; P.auto = false;
     }
     if (mode === 'crouch') {
       const bt = (t % 0.5) / 0.5, bo = 0.5 - 0.5 * Math.cos(TAU * bt), lag = 0.5 - 0.5 * Math.cos(TAU * bt - 0.9), d = 0.62 + 0.38 * bo;

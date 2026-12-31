@@ -74,6 +74,8 @@ export function buildCharacter(gradientMap) {
 export const HIKER_HEIGHT = 1.7, HIKER_SCALE = HIKER_HEIGHT / 1.99;
 // real-world speeds, m/s
 export const WALK = 1.4, SPRINT = 3.8, SWIM = 0.9;
+export const SNEAK = 0.85;        // v0.12 crouch-sneak (hold C): quiet, slow
+export const SPRINT_SWIM = 1.5;   // v0.12 hold sprint while swimming: a faster stroke (x1.5, stacks with the dive mask), drains like running
 export const SLOPE_CLIMB = 33;  // degrees: above this, uphill movement becomes climbing
 export const SLOPE_BLOCK = 56;  // Lv1 climbing limit; above it you can't go further uphill
 export const SLOPE_BLOCK_MAX = 66;
@@ -87,7 +89,7 @@ export const swimLimit = (lv) => Math.min(140, 40 + 20 * (lv - 1));
 
 // stamina per second
 const DRAIN = { Running: 16, Climbing: 13, Swimming: 6 };
-const REGEN = { Idle: 22, Walking: 11, Blocked: 8, Wading: 6 };
+const REGEN = { Idle: 22, Walking: 11, Blocked: 8, Wading: 6, Sneaking: 11, Crouching: 22 };
 export const SWIM_AT = 0.9, WADE_AT = 0.15; // water depth (m): wade above 0.15, swim above ~waist depth
 const EXHAUST_RECOVER = 30; // stamina needed before you can sprint/climb hard again
 
@@ -100,7 +102,7 @@ export class Player {
     this.skills = { Hiking: { lv: 1, xp: 0 }, Climbing: { lv: 1, xp: 0 }, Swimming: { lv: 1, xp: 0 } };
     this.activeSkill = 'Hiking';
     this.stamina = STAMINA_MAX; this.exhausted = false; this.gear = { staminaMax: STAMINA_MAX, drainMul: 1, grabR: 3.2, swimMul: 1 };
-    this.shore = 0; this.currentHint = false;
+    this.shore = 0; this.currentHint = false; this.sneak = false; this.sprintSwim = false;
     this.onLevel = null;
     this.vel = new THREE.Vector3();          // horizontal velocity of the last step (m/s)
     this.carry = { x: 0, z: 0, v: 0 };       // momentum carried out of a swing, jump or slide
@@ -162,18 +164,20 @@ export class Player {
     if (wading) sprint = false; // no sprinting through water
     const maxClimb = this.maxClimb, slideDeg = Math.max(SLOPE_SLIDE, maxClimb + 4);
     if (this.exhausted) sprint = false;
-    let speed = (sprint ? SPRINT : WALK) * mag;
-    let state = mag > 0.05 ? (sprint ? 'Running' : 'Walking') : 'Idle';
+    const sneak = this.sneak && !swimming; if (sneak) sprint = false;
+    const sprintSwim = swimming && sprint, swimK = this.gear.swimMul * (sprintSwim ? SPRINT_SWIM : 1);
+    let speed = (sneak ? SNEAK : sprint ? SPRINT : WALK) * mag;
+    let state = mag > 0.05 ? (sneak ? 'Sneaking' : sprint ? 'Running' : 'Walking') : (sneak ? 'Crouching' : 'Idle');
     let pushX = 0, pushZ = 0; // involuntary motion (slide, current)
     this.currentHint = false;
     if (mag > 0.05) { const n = Math.hypot(move.x, move.z); mx = move.x / n; mz = move.z / n; } else { mx = 0; mz = 0; }
     // downstream current in the river (full strength once you float, partial while wading)
     if (cur > 0 && depth > WADE_AT) { const k = cur * Math.min(1, depth / SWIM_AT); pushX += fx * k; pushZ += fz * k; }
     if (swimming && kind === 'river') {
-      state = 'Swimming'; speed = SWIM * mag * this.gear.swimMul; this.shore = 0;
+      state = 'Swimming'; speed = SWIM * mag * swimK; this.shore = 0;
       if (this.exhausted) { speed *= 0.5; pushX += bx * 0.5; pushZ += bz * 0.5; }
     } else if (swimming) {
-      state = 'Swimming'; speed = SWIM * mag * this.gear.swimMul;
+      state = 'Swimming'; speed = SWIM * mag * swimK;
       const sh = this.shoreInfo(p.x, p.z); this.shore = sh.dist;
       const limit = this.swimLimit;
       if (sh.dist > limit) {
@@ -202,7 +206,7 @@ export class Player {
           speed *= Math.max(0.4, 1 - 0.65 * depth / SWIM_AT); state = 'Wading';
         }
       }
-      if (this.exhausted && slopeDeg > SLOPE_CLIMB && state !== 'Walking' && state !== 'Running' && state !== 'Idle' || state === 'Sliding') {
+      if (this.exhausted && slopeDeg > SLOPE_CLIMB && state !== 'Walking' && state !== 'Running' && state !== 'Idle' && state !== 'Sneaking' && state !== 'Crouching' || state === 'Sliding') {
         // out of stamina on a climbable face: lose grip and slide back down
         pushX -= gnx * 1.6; pushZ -= gnz * 1.6; state = 'Sliding';
       }
@@ -249,9 +253,11 @@ export class Player {
     this.distance += moved;
     // stamina
     const swimMoving = state === 'Swimming' && mag > 0.05;
+    this.sprintSwim = swimMoving && sprintSwim;
     let ds = 0;
     if (state === 'Running' && !this.carryRun) ds = -DRAIN.Running;
     else if (state === 'Climbing') ds = -DRAIN.Climbing * climbDrainFactor(this.skills.Climbing.lv);
+    else if (this.sprintSwim) ds = -DRAIN.Running;
     else if (swimMoving) ds = -DRAIN.Swimming * Math.max(0.5, 1 - 0.08 * (this.skills.Swimming.lv - 1));
     else if (REGEN[state]) ds = REGEN[state];
     if (ds < 0) ds *= this.gear.drainMul;
@@ -278,7 +284,7 @@ export class Player {
     const t = performance.now() * 0.001;
     const swim = state === 'Swimming', climb = state === 'Climbing';
     // ~0.75 m per step => 2π per 1.5 m of travel
-    this.phase += (swim ? 3.2 : this.speed * (climb ? 7 : 4.2)) * dt;
+    this.phase += (swim ? (this.sprintSwim ? 5.6 : 3.2) : this.speed * (climb ? 7 : 4.2)) * dt;
     const ph = this.phase, sw = Math.min(1, this.speed / 1.6) * 0.7;
     let legL = Math.sin(ph) * sw, legR = -Math.sin(ph) * sw;
     let armL = -legL * 0.8, armR = -legR * 0.8, armZL = -0.12, armZR = 0.12;
@@ -298,7 +304,7 @@ export class Player {
     } else if (swim) {
       // front crawl: body flat at the surface, arms windmill, legs flutter, gentle bob
       const moving = this.speed > 0.2;
-      lean = moving ? 1.3 : 0.35;
+      lean = moving ? (this.sprintSwim ? 1.42 : 1.3) : 0.35;
       by = (moving ? 0.85 : 0.15) + Math.sin(t * 2.6) * 0.07; bz = moving ? -0.45 : 0;
       if (moving) { armL = -ph * 1.0; armR = -ph * 1.0 + Math.PI; armZL = -0.15; armZR = 0.15; legL = Math.sin(ph * 4) * 0.25; legR = -legL; }
       else { armL = -0.9 + Math.sin(t * 2.2) * 0.4; armR = -0.9 - Math.sin(t * 2.2) * 0.4; armZL = -0.9; armZR = 0.9; legL = Math.sin(t * 3) * 0.3; legR = -legL; }
