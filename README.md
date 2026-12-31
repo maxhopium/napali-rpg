@@ -1,8 +1,8 @@
-# Nāpali · Hanakāpīʻai Valley (v0.1 prototype)
+# Nāpali · Hanakāpīʻai Valley (v0.2 prototype)
 
 A small anime-style browser prototype: one procedurally generated ridge-and-valley on a stylized
-Nāpali-like coast, with a third-person hiker and a light RPG layer (stamina, three skills, trail
-markers and a ridge lookout). Everything is generated in code and shaders. There are no downloaded
+Nāpali-like coast, with a third-person hiker, a real river (pools, cascades and a 91 m waterfall) and a
+light RPG layer (stamina, three skills, trail markers and a ridge lookout). Everything is generated in code and shaders. There are no downloaded
 models, textures, HDRIs, fonts or audio. The only library is Three.js r171 (0.171.0, MIT), vendored in
 `vendor/` so it runs offline.
 
@@ -50,7 +50,29 @@ lookout +40), once each; collected cairns turn gold. At the lookout you see:
 "Kalalau Valley — locked (Hiking Lv 3)". Placement is procedural: a flood fill from the spawn over a
 4 m grid keeps every marker reachable at Climbing Lv 1.
 
-Movement states: **Walking/Running** on gentle ground; **Climbing** when you push uphill on slopes
+## River, pools and waterfalls
+
+The river is real water now, not paint on the ground. It runs from a 91 m waterfall at the valley head
+down a carved channel to the beach and into the sea.
+
+- **Water surface.** A ribbon mesh follows the channel, cel-shaded like the sea: it shows the pale bed through very
+  shallow water and turns teal, then deep blue-green, as the water deepens. It has flow streaks that scroll downstream (faster on
+  cascades), fine silver glints, and foam at the edges, around boulders and in rings on the plunge pool. The terrain
+  under it is carved into a ~12 m wide, ~0.75 m deep channel, with pebble banks shaded per pixel from the river
+  centreline and water level, which removes the old ~7 m colour smear.
+- **Depth-based play.** The hiker's water depth is the real surface height minus the bed under their feet.
+  Between 0.15 m and 0.9 m deep they **wade**: up to 60% slower, no sprinting, splash ripples at the legs.
+  Deeper than 0.9 m (about waist height) they **swim**: same state, stamina drain and Swimming XP as the
+  sea. A downstream current pushes you along: 0.45 m/s in the channel, 1 m/s in the riffle below each cascade
+  and 0.12 m/s in the pools, at full strength once you float. The sea swim range limit applies only to the sea.
+- **Pools and falls.** Three swimmable pools (2.3–3.4 m deep) and two smaller basins step down the valley.
+  Each step has a cascade 1.5–3 m high, with boulders and spray. The plunge pool sits at the foot of a 91 m cliff, with a
+  cel-shaded falling sheet (scrolling streaks, ragged edges, white spray at the foot), painted mist billboards and a
+  foam ring. Hanakāpīʻai Falls is about 300 ft (91 m) high (Wikipedia, "Hanakāpīʻai Falls", looked up
+  Dec 30, 2026), so the falls are full height. Only the valley *length* is compressed (see below), so the falls
+  stand about 1.1 km up-valley from the beach instead of about 3.2 km.
+
+Movement states: **Walking/Running** on gentle ground; **Wading** in shallow water; **Climbing** when you push uphill on slopes
 above 33°; **Blocked** above your climbing limit; **Sliding** above max(63°, limit + 4°) or when winded
 on a climb; **Swimming** in water deeper than about 0.9 m.
 
@@ -67,7 +89,7 @@ Reference numbers (looked up Dec 30, 2026):
 | --- | --- | --- |
 | Beach to Hanakāpīʻai Falls (valley length, at least) | about 2 mi (3.2 km) | Wikipedia, "Hanakāpīʻai Beach" |
 | Elevation gain, beach to the falls (floor at the back of the valley) | 760 ft (about 232 m) | Hawaii Guide, "Hanakapiai Falls" |
-| Falls height (visible part) | about 300 ft (about 90 m) | Hawaii Guide, "Hanakapiai Falls" |
+| Falls height | about 300 ft (91 m) | Wikipedia, "Hanakāpīʻai Falls"; Hawaii Guide gives about 300 ft visible |
 | Trail climb out of the valley onto the ridge west of the beach | 800 ft (240 m) over 1¼ mi (2 km) | Wikipedia, "Kalalau Trail"; Hawaii DLNR State Parks, "Kalalau Trail" |
 | Nāpali cliffs above the ocean | as much as 4,000 ft (1,200 m) | Wikipedia, "Nā Pali Coast State Park" |
 | Valley width (ridge to ridge) | not found in a source | — |
@@ -77,21 +99,23 @@ How the model compares (layout drawn at 1/5 scale and multiplied by `WORLD_SCALE
 
 - Ridge tops within about 250 m of the shoreline reach up to about 520 m, above the 240 m trail-climb
   minimum (the tallest is about 300× the hiker). Inland crests rise to about 850 m, under the 1,200 m real maximum.
-- Valley floor: under 1 m just behind the beach, about 7 m 100 m inland, about 130–160 m at the headwall
-  (real: about 232 m at the falls).
+- Valley floor: under 1 m just behind the beach, about 7 m 100 m inland, about 115 m at the plunge pool, with a
+  91 m cliff behind it (real: about 232 m of trail climb from the beach to the falls).
 - Valley length from beach to headwall: about 1.1 km. That is **shorter than the real ~3.2 km**, compressed
   to keep the phone budget; heights and the hiker stay at real scale.
 - Ridge-to-ridge spacing of 850 m and about 100 m of sand across the mouth are design values, not sourced ones.
-- Tree clumps are 6–15 m across, the stream is about 5–6 m wide and about 1 m deep, and cairns are about 1.5 m tall.
+- Tree clumps are 6–15 m across, cairns are about 1.5 m tall, the river channel is about 12 m wide and 0.75 m deep,
+  and the pools are 20–30 m across. Real channel and pool sizes weren't found in a source, so these are design values.
 
-To keep the phone budget at real scale, the terrain grid is warped: cells are about 7 m across around
-the valley mouth and grow to about 40 m toward the far ridges and open sea, with exponential fog for distance.
+To keep the phone budget at real scale, the terrain grid is warped. Cells are about 5–6 m across the valley floor
+and about 12 m along it, from the falls to the beach. They grow to about 20–50 m toward the far ridges and open
+sea, and exponential fog handles the distance.
 
 ## Query flags
 
 - `?quality=low|high`: by default it picks low on touch devices, narrow screens (≤760px) or ≤4 CPU cores, and high otherwise.
-  - low: 150×124 warped terrain grid, 320 tree clumps, no MSAA, devicePixelRatio capped at 1.5
-  - high: 280×230 warped terrain grid, 700 tree clumps, MSAA, devicePixelRatio capped at 2
+  - low: 150×124 warped terrain grid, 300 tree clumps, 4 m river ribbon rows, no MSAA, devicePixelRatio capped at 1.5
+  - high: 280×230 warped terrain grid, 700 tree clumps, 2.5 m river ribbon rows, MSAA, devicePixelRatio capped at 2
 - `?fps=1`: shows the fps, draw-call and triangle readout at start
 - `?seed=N`: changes the terrain seed (default 1337)
 - `?reset=1`: clears saved skills and markers
@@ -103,11 +127,13 @@ the valley mouth and grow to about 40 m toward the far ridges and open sea, with
 - `src/main.js`: renderer, input, collision-aware follow camera, HUD, save/load, loop, test hooks (`window.__game`)
 - `src/world.js`: metric height field, warped terrain grid, terrain cel shader, instanced tree clumps, sky gradient, anime clouds, sea shader
 - `src/player.js`: stylized 1.7 m hiker (merged body + outline, arms, legs, scarf tail), movement, stamina, skills and climb/swim poses
+- `src/river.js`: river water ribbon shader, falls and cascades, mist billboards, splash ripples, and the depth/current query
 - `src/trail.js`: reachable trail-marker planning, cairns, lookout pennant, sparkle burst
 - `src/noise.js`: seeded gradient noise and fbm
 - `vendor/three.module.js`, `vendor/three.core.js`: pinned Three.js 0.171.0 build (npm), plus its LICENSE
 - `test.js`: headless Chrome checks (overflow at 3 viewports, HUD, console errors, walking, joystick, climb/block,
-  scale, stamina, markers, save, climbing gate, swim limit, camera collision, fps, renderer.info)
+  scale, stamina, markers, save, climbing gate, swim limit, camera collision, river wading, pool swimming,
+  current, waterfall and plunge pool, fps, renderer.info)
 - `shots.js`: QA screenshots, and `node shots.js --clip` records `shots/walk.mp4` (needs ffmpeg). `shots/before/` holds the v0 shots for comparison.
 
 ## Tests

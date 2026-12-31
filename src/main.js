@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient } from './world.js';
 import { buildCharacter, Player, STAMINA_MAX, xpNeeded, maxClimbDeg, HIKER_HEIGHT } from './player.js';
 import { planTrail, buildMarkers } from './trail.js';
+import { buildRiver, makeWaterQuery } from './river.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -33,11 +34,14 @@ scene.add(new THREE.HemisphereLight(0xc4ecff, 0x3d6b45, 1.1));
 
 // ---------- world ----------
 const sample = makeHeightFn(seed);
-const terrain = buildTerrain((x, z) => sample(x, z), quality);
+const riverPlan = sample.river;
+const terrain = buildTerrain((x, z) => sample(x, z), quality, riverPlan);
 scene.add(terrain.mesh);
 const ground = terrain.ground;
 const grad = makeToonGradient();
-const trees = buildTrees(ground, quality, grad); scene.add(trees);
+const trees = buildTrees(ground, quality, grad, riverPlan); scene.add(trees);
+const waterAt = makeWaterQuery(riverPlan, ground);
+const river = buildRiver(riverPlan, ground, quality); scene.add(river.group);
 const sea = buildSea(ground); scene.add(sea);
 const sky = buildSky(); scene.add(sky);
 const clouds = buildClouds(seed + 2); scene.add(clouds);
@@ -45,14 +49,15 @@ const clouds = buildClouds(seed + 2); scene.add(clouds);
 const charMesh = buildCharacter(grad); scene.add(charMesh);
 const player = new Player(charMesh, ground, BOUNDS);
 // spawn partway down-valley on the floor, with the beach ~100 m ahead
-function valleyX(z) { let bx = 0, bh = Infinity; for (let x = -120; x <= 120; x += 2) { const h = ground(x, z); if (h > 0.5 && h < bh) { bh = h; bx = x; } } return bx; }
-const SPAWN = { x: valleyX(120) + 9, z: 120 };
+function valleyX(z) { return riverPlan.riverX(z); }
+player.waterAt = waterAt;
+const SPAWN = { x: valleyX(120) + 16, z: 120 };
 player.spawn(SPAWN.x, SPAWN.z);
 
 // ---------- trail markers + lookout ----------
-const trailPlan = planTrail(ground, SPAWN);
+const trailPlan = planTrail(ground, SPAWN, undefined, waterAt);
 const markers = trailPlan.markers.map((mk, i) => ({ ...mk, id: mk.kind + i, done: false }));
-const trail = buildMarkers(ground, markers, grad); scene.add(trail.group);
+const trail = buildMarkers(ground, markers, grad, river.rocks); scene.add(trail.group);
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
 // ---------- save / load (localStorage) ----------
@@ -257,6 +262,8 @@ function step(dt, draw = true) {
   updateMarkers(dt);
   placeCamera(dt, false);
   trail.update(dt, time);
+  const pw = player.water;
+  river.update(time, { inWater: pw.depth > 0.15, level: pw.level, x: player.pos.x, z: player.pos.z, speed: player.speed });
   sky.position.copy(camera.position);
   trees.userData.player.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
   clouds.userData.face(camera);
@@ -314,6 +321,14 @@ window.__game = {
   get camPos() { return { x: camera.position.x, y: camera.position.y, z: camera.position.z }; },
   get boom() { return boom; },
   valleyX, spawn: SPAWN,
+  water(x, z) { return { ...waterAt(x, z) }; },
+  get hikerWater() { return { ...player.water }; },
+  get speed() { return player.speed; },
+  river: river.info,
+  riverPlan: { zStart: riverPlan.zStart, zEnd: riverPlan.zEnd, zMouth: riverPlan.zMouth, basins: riverPlan.basins.map((b) => ({ ...b })) },
+  level(z) { return riverPlan.level(z); },
+  reachable(x, z) { return trailPlan.isReachable(x, z); },
+  get splashVisible() { return river.meshes.splash.visible; },
   // standing height of the hiker's body (outline hulls excluded)
   get hikerHeight() {
     charMesh.updateMatrixWorld(true); const b = new THREE.Box3(), tmp = new THREE.Box3();

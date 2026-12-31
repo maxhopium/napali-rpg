@@ -55,6 +55,30 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
       });
       await page.waitForTimeout(800); await page.screenshot({ path: 'shots/lookout-1280.png' }); console.log('lookout-1280.png', JSON.stringify(info), errs.length, 'errors'); await ctx.close();
     }
+    { // mobile: wading down the river toward the beach
+      const { ctx, page, errs } = await mk(390, 844, true, '?manual=1&reset=1');
+      const st = await page.evaluate(() => { const g = window.__game, z = 70;
+        g.teleport(g.valleyX(z) + 1.5, z); g.cam.yaw = 0.25; g.cam.pitch = 0.2; g.cam.dist = 5.5;
+        g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 45); g.setVirtualInput(null);
+        return g.state + ' depth ' + g.hikerWater.depth.toFixed(2); });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/river-wade-390.png' }); console.log('river-wade-390.png', st, errs.length, 'errors'); await ctx.close();
+    }
+    { // desktop: swimming in a pool below a cascade
+      const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+      const st = await page.evaluate(() => { const g = window.__game, b = g.river.pools[1];
+        g.teleport(b.x + 2, b.z + 5); g.cam.yaw = Math.PI - 0.35; g.cam.pitch = 0.22; g.cam.dist = 7;
+        g.setVirtualInput({ f: 0.6, s: 0 }); g.advance(1 / 30, 40); g.setVirtualInput(null); g.advance(1 / 30, 4);
+        return g.state + ' depth ' + g.hikerWater.depth.toFixed(2); });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/pool-swim-1280.png' }); console.log('pool-swim-1280.png', st, errs.length, 'errors'); await ctx.close();
+    }
+    { // desktop: Hanakāpīʻai-style falls and plunge pool at the valley head
+      const { ctx, page, errs } = await mk(1280, 800, false, '?manual=1&quality=high&reset=1');
+      const st = await page.evaluate(() => { const g = window.__game, f = g.river.falls, z = f.z + 175;
+        g.teleport(g.valleyX(z) + 10, z); g.cam.yaw = Math.PI - 0.1; g.cam.pitch = -0.08; g.cam.dist = 7;
+        g.advance(1 / 30, 20);
+        return 'falls ' + f.height.toFixed(0) + ' m; hiker ' + g.state; });
+      await page.waitForTimeout(800); await page.screenshot({ path: 'shots/waterfall-1280.png' }); console.log('waterfall-1280.png', st, errs.length, 'errors'); await ctx.close();
+    }
     { // bonus: aerial vista of the pali coast (debug camera, same build)
       const { ctx, page, errs } = await mk(1280, 720, false, '?manual=1&quality=high');
       await page.evaluate(() => window.__game.debugView(1000, 300, 800, 0, 200, -300));

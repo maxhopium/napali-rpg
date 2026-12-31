@@ -1,4 +1,4 @@
-// Automated checks for the Nāpali v0.1 prototype.
+// Automated checks for the Nāpali v0.2 prototype.
 // Usage: python3 -m http.server 8737 (in this folder), then: node test.js
 // Needs playwright-core (PLAYWRIGHT_CORE env or the default path below) and Chrome.
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/workspace/payrank-x-shots/node_modules/playwright-core');
@@ -193,6 +193,54 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     await ctx.close();
   }
 
+  console.log('River: wading, pool swimming, current, falls (manual stepping, 1280x800)');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1');
+    const G = (fn, arg) => page.evaluate(fn, arg);
+    const wd = await G(() => { const g = window.__game, z = 60, x = g.valleyX(z);
+      g.teleport(x, z); g.cam.yaw = Math.PI; g.setVirtualInput({ f: 1, s: 0 });
+      const a = g.pos, states = new Set(); let dmin = 9, dmax = 0, splash = false;
+      for (let i = 0; i < 60; i++) { g.advance(1 / 30, 1, false); states.add(g.state); const w = g.hikerWater; dmin = Math.min(dmin, w.depth); dmax = Math.max(dmax, w.depth); splash = splash || g.splashVisible; }
+      const b = g.pos; g.setVirtualInput(null);
+      // same 2 s on dry ground for comparison
+      g.teleport(g.spawn.x, g.spawn.z); g.setVirtualInput({ f: 1, s: 0 }); const c = g.pos; g.advance(1 / 30, 60, false); const d = g.pos; g.setVirtualInput(null);
+      return { v: Math.hypot(b.x - a.x, b.z - a.z) / 2, vLand: Math.hypot(d.x - c.x, d.z - c.z) / 2, states: [...states], dmin, dmax, splash };
+    });
+    ok(wd.states.length === 1 && wd.states[0] === 'Wading' && wd.v < 1.0 && wd.v < wd.vLand * 0.75 && wd.dmax < 0.9 && wd.splash,
+      'wading upstream in the river: ' + wd.v.toFixed(2) + ' m/s vs ' + wd.vLand.toFixed(2) + ' m/s on land, depth ' + wd.dmin.toFixed(2) + '-' + wd.dmax.toFixed(2) + ' m, states ' + wd.states.join(', ') + ', splash ripples ' + (wd.splash ? 'on' : 'off'));
+    const sw = await G(() => { const g = window.__game, b = g.river.pools[1];
+      g.teleport(b.x, b.z + 3); g.cam.yaw = Math.PI / 2; const xp0 = g.skills.Swimming.xp + 40 * (g.skills.Swimming.lv - 1) * g.skills.Swimming.lv / 2; const st0 = g.stamina;
+      const states = new Set(); let yOff = 0;
+      g.setVirtualInput({ f: 0.5, s: 0 });
+      for (let i = 0; i < 150; i++) { g.advance(1 / 30, 1, false); states.add(g.state); const w = g.hikerWater; if (w.depth > 0.9) yOff = Math.max(yOff, Math.abs(g.pos.y - (w.level - 0.95))); }
+      g.setVirtualInput(null);
+      const xp1 = g.skills.Swimming.xp + 40 * (g.skills.Swimming.lv - 1) * g.skills.Swimming.lv / 2;
+      return { states: [...states], xp: xp1 - xp0, kind: g.hikerWater.kind, depth: g.water(b.x, b.z).depth, st: g.stamina - st0, yOff };
+    });
+    ok(sw.states.includes('Swimming') && sw.xp > 0 && sw.st < 0 && sw.yOff < 0.01, 'swimming in a ' + sw.depth.toFixed(1) + ' m deep river pool: states ' + sw.states.join(', ') + ', +' + sw.xp.toFixed(2) + ' Swimming XP, stamina ' + sw.st.toFixed(0) + ', floating at the pool surface');
+    const cu = await G(() => { const g = window.__game, z = 0, x = g.valleyX(z);
+      g.teleport(x, z); g.setVirtualInput(null); const a = g.pos; g.advance(1 / 30, 90, false); const b = g.pos;
+      return { dz: b.z - a.z, dx: b.x - a.x, depth: g.water(a.x, a.z).depth };
+    });
+    ok(cu.dz > 0.4, 'the current carries an idle hiker downstream: ' + cu.dz.toFixed(2) + ' m toward the sea in 3 s (depth ' + cu.depth.toFixed(2) + ' m)');
+    const fa = await G(() => { const g = window.__game, f = g.river.falls, pl = g.river.plunge;
+      // a reachable spot on the plunge-pool bank, then swim into the pool from it
+      let bank = null;
+      for (let a = 0; a < 64 && !bank; a++) { const ang = a / 64 * Math.PI * 2; for (const rr of [pl.r + 2, pl.r + 4, pl.r + 6]) { const x = pl.x + Math.sin(ang) * rr, z = pl.z + Math.cos(ang) * rr; if (g.reachable(x, z) && g.water(x, z).depth < 0.1) { bank = { x, z }; break; } } }
+      let reached = false;
+      if (bank) { g.teleport(bank.x, bank.z); const dx = pl.x - bank.x, dz = pl.z - bank.z, l = Math.hypot(dx, dz);
+        // camera yaw so 'forward' points at the pool centre
+        g.cam.yaw = Math.atan2(dx / l, dz / l); g.setVirtualInput({ f: 1, s: 0 });
+        for (let i = 0; i < 40 && !reached; i++) { g.advance(1 / 30, 15, false); reached = g.state === 'Swimming'; }
+        g.setVirtualInput(null); }
+      return { h: f.height, top: f.top, depth: pl.depth, dmax: g.water(pl.x, pl.z).depth, bank, reached, tris: g.river.triangles, cascades: g.river.cascades.length, pools: g.river.pools.length };
+    });
+    ok(fa.h > 85 && fa.h < 95 && fa.dmax > 2.5, 'waterfall ' + fa.h.toFixed(0) + ' m tall (Hanakāpīʻai Falls ~91 m) over a ' + fa.dmax.toFixed(1) + ' m deep plunge pool; ' + fa.pools + ' swimmable pools, ' + fa.cascades + ' cascades');
+    ok(!!fa.bank && fa.reached, 'plunge pool reachable on foot from the spawn (bank at x=' + (fa.bank ? fa.bank.x.toFixed(0) + ', z=' + fa.bank.z.toFixed(0) : '-') + ') and swimmable: ' + (fa.reached ? 'swimming reached' : 'not reached'));
+    ok(log.length === 0, '0 console errors in the river checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+
   console.log('Performance (headless Chrome, SwiftShader software WebGL)');
   for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low'], [1280, 800, false, '']]) {
     const { ctx, page } = await open(browser, w, h, q, mobile);
@@ -203,7 +251,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const inf = await info(page);
     const dpr = await page.evaluate(() => [devicePixelRatio, window.__game && document.getElementById('c').width + 'x' + document.getElementById('c').height]);
     console.log('  ' + w + 'x' + h + ' quality=' + inf.quality + ' dpr=' + dpr[0] + ' canvas=' + dpr[1] + ': ' + f.fps.toFixed(1) + ' fps avg over 5 s (' + f.frames + ' frames), ' + inf.calls + ' draw calls, ' + inf.triangles + ' triangles');
-    if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 95000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 95k');
+    if (inf.quality === 'low') ok(inf.calls <= 28 && inf.triangles <= 97000, 'phone budget held: ' + inf.calls + ' calls <= 28, ' + inf.triangles + ' tris <= 97k (v0.1: 24 calls, 93.7k)');
     else ok(inf.calls < 100 && inf.triangles < 300000, 'renderer.info under budget (<100 calls, <300k tris)');
     await ctx.close();
   }

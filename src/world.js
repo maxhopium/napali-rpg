@@ -12,46 +12,112 @@ export const BOUNDS = { x0: -1275, x1: 1275, z0: -1100, z1: 650 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// ---------- Height field: ridge-and-valley "pali" coast ----------
+// ---------- Height field: ridge-and-valley "pali" coast with a real river ----------
+export const FALLS_HEIGHT = 91; // Hanakāpīʻai Falls, about 300 ft (91 m) — see README
+export const SWIM_DEPTH = 0.9, WADE_DEPTH = 0.15;
+
 export function makeHeightFn(seed) {
   const n = makeNoise(seed);
   const S = WORLD_SCALE;
   const P = 170; // valley spacing in layout units (valley at x=0, ridges at +-85 => 850 m ridge to ridge)
-  function sample(X, Z) {
+  const meanderL = (z) => (7 * Math.sin(z * 0.017 + 1.3) + 5 * n.noise(z * 0.008, 3.7)) * clamp((70 - z) / 60, 0, 1);
+  const inlandAt = (Z) => clamp((60 - Z / S) / 290, 0, 1);
+  const riverX = (Z) => S * meanderL(Z / S);
+  const baseFloor = (Z) => 1.6 + S * 34 * Math.pow(inlandAt(Z), 1.7);
+  const Z_CLIFF = -885; // foot of the falls cliff at the valley head
+  const cliff = (Z) => FALLS_HEIGHT * sstep(Z_CLIFF + 7, Z_CLIFF - 7, Z) + S * Math.max(0, -184 - Z / S) * 1.0;
+
+  // terrain before the river is carved
+  function raw(X, Z) {
     const x = X / S, z = Z / S; // layout units
-    const meander = (7 * Math.sin(z * 0.017 + 1.3) + 5 * n.noise(z * 0.008, 3.7)) * clamp((70 - z) / 60, 0, 1);
-    const xm = x - meander;
+    const xm = x - meanderL(z);
     const u = (((xm % P) + P * 1.5) % P) - P / 2;
     const d = Math.abs(u) / (P / 2);               // 0 valley centre .. 1 knife-edge crest
     const inland = clamp((60 - z) / 290, 0, 1);
     const crest = S * (46 + 135 * Math.pow(inland, 0.55) + 20 * n.fbm(x * 0.004 + 7, z * 0.007, 3) + 9 * n.noise(x * 0.02, z * 0.05));
-    // valley floor in metres: a few metres above the sea at the mouth, climbing to the headwall
-    const floor = 1.6 + S * (34 * Math.pow(inland, 1.7) + Math.max(0, -175 - z) * 1.5) + 1.2 * n.fbm(x * 0.03, z * 0.03, 2);
+    // valley floor in metres: a few metres above the sea at the mouth, a 91 m cliff at the head
+    const floor = baseFloor(Z) + cliff(Z) + 1.2 * n.fbm(x * 0.03, z * 0.03, 2);
     const s = clamp((d - 0.14) / 0.86, 0, 1);
     let prof = Math.pow(1.6 * s * s - 0.6 * s * s * s, 0.8);      // V-shaped crest (non-zero slope at s=1)
     prof = clamp(prof + 0.12 * n.fbm(x * 0.013, z * 0.022, 3) * Math.sin(Math.PI * s), 0, 1.1);
-    let h = floor + (crest - floor) * prof;
+    let h = floor + (Math.max(crest, floor + 40) - floor) * prof;
     // fluted grooves running down the cliff faces
     const fl = 1 - Math.abs(n.noise(x * 0.012 + 11, z * 0.06));
     const fl2 = 1 - Math.abs(n.noise(x * 0.02 - 5, z * 0.13));
     const A = S * (22 * (0.45 + inland)) * Math.pow(Math.sin(Math.PI * Math.min(1, prof)), 0.7);
     h += A * (fl * fl * 0.8 + fl2 * fl2 * 0.45 - 0.7);
-    // stream down the valley floor: ~5-6 m wide, ~1 m deep
-    const um = u * S;
-    const stream = Math.exp(-(um * um) / 8) * (d < 0.12 ? 1 : 0);
-    h -= 0.9 * stream;
     // coastline: ridges run out as headland sea cliffs, valley floor becomes a beach
     const zc = 46 + 46 * Math.pow(d, 1.5) + 9 * n.noise(x * 0.02, 9.1) + 4 * n.noise(x * 0.09, 2.3);
     const wdt = 15 - 12 * d;
     const tc = sstep(zc - wdt, zc + wdt * 0.4, z);
     const hs = -2.5 - Math.max(0, Z - zc * S) * 0.09;   // seabed in metres
     h = h + (hs - h) * tc;
-    return { h, stream: stream * (1 - tc), d };
+    return { h, d, tc };
   }
+
+  // ---- river plan: falls -> plunge pool -> cascades and pools -> beach -> sea ----
+  let zMouth = 150; while (zMouth < 500 && raw(riverX(zMouth), zMouth).h > 0.2) zMouth += 1;
+  const HW = 6, CH_DEPTH = 0.75;            // channel ~12 m wide, ~0.75 m deep (wadeable)
+  const basins = [                           // Z centre, radius, depth; the first is the plunge pool
+    { z: -858, r: 15, depth: 3.4, falls: true },
+    { z: -660, r: 6, depth: 1.3 },
+    { z: -470, r: 11, depth: 2.6 },
+    { z: -300, r: 6, depth: 1.2 },
+    { z: -160, r: 10, depth: 2.3 },
+  ];
+  const Lb = (Z) => baseFloor(Z) - 1.0;   // water runs about 1 m below the valley floor
+  const mouthK = (Z) => 1 - sstep(zMouth - 90, zMouth + 4, Z);
+  for (const bs of basins) { bs.x = riverX(bs.z); bs.level = Lb(bs.z + bs.r) * mouthK(bs.z + bs.r); bs.top = Lb(bs.z - bs.r - 1.5) * mouthK(bs.z - bs.r - 1.5); }
+  const zStart = basins[0].z - basins[0].r, zEnd = zMouth + 30;
+  function level(Z) {
+    for (const bs of basins) {
+      const z0 = bs.z - bs.r;
+      if (Z >= z0 + 1.5 && Z <= bs.z + bs.r) return bs.level;
+      if (Z >= z0 - 1.5 && Z < z0 + 1.5) return bs.falls ? bs.level : bs.top + (bs.level - bs.top) * (Z - (z0 - 1.5)) / 3;
+    }
+    return Math.max(0.04, Lb(Z) * mouthK(Z));
+  }
+  // water depth carved into the bed at (X, Z) (0 outside the channel / pools)
+  function bedDepth(X, Z) {
+    if (Z < zStart - 1 || Z > zEnd) return 0;
+    const a = X - riverX(Z);
+    const hw = HW + 3 * sstep(zMouth - 120, zMouth, Z);
+    let dep = Math.abs(a) < hw ? CH_DEPTH * (1 - (a / hw) * (a / hw)) * 0.85 + 0.15 * CH_DEPTH : 0;
+    if (Math.abs(a) >= hw) dep = 0;
+    for (const bs of basins) {
+      const r = Math.hypot(X - bs.x, Z - bs.z);
+      if (r < bs.r) dep = Math.max(dep, bs.depth * (1 - (r / bs.r) * (r / bs.r)) + 0.3);
+    }
+    return dep;
+  }
+  // distance outside the channel/pool edge (negative inside)
+  function edgeDist(X, Z) {
+    const a = Math.abs(X - riverX(Z)) - (HW + 3 * sstep(zMouth - 120, zMouth, Z));
+    let e = (Z < zStart - 1 || Z > zEnd) ? 1e9 : a;
+    for (const bs of basins) e = Math.min(e, Math.hypot(X - bs.x, Z - bs.z) - bs.r);
+    return e;
+  }
+  const river = { riverX, level, bedDepth, edgeDist, basins, zStart, zEnd, zMouth, HW, CH_DEPTH, Z_CLIFF, fallsTop: basins[0].level + FALLS_HEIGHT };
+
+  function sample(X, Z) {
+    const r = raw(X, Z);
+    let h = r.h;
+    if (Z > zStart - 40 && Z < zEnd + 10) {
+      const L = level(Z), dep = bedDepth(X, Z), e = edgeDist(X, Z);
+      const inland = 1 - sstep(zMouth - 60, zMouth, Z);
+      if (dep > 0) h = Math.min(h, L - dep);                       // riverbed / pool bowl
+      else if (e < 14) {                                          // banks rise just above the water
+        const bank = L + 0.3 + 0.9 * clamp(e / 3, 0, 1);
+        h = h + (Math.max(h, bank) - h) * (1 - sstep(8, 14, e)) * inland;
+      }
+    }
+    return { h, d: r.d };
+  }
+  sample.river = river;
   return sample;
 }
 
-// Grid warp: dense cells around the playable valley mouth, coarser toward the far ridges and sea.
+// Grid warp: dense cells along the playable valley, coarser toward the far ridges and open sea.
 // Separable (x depends only on i, z only on j), so every cell is still an axis-aligned rectangle.
 function makeWarp(c, Ln, Lp, kn, kp) {
   const sn = Math.sinh(kn), sp = Math.sinh(kp);
@@ -60,11 +126,34 @@ function makeWarp(c, Ln, Lp, kn, kp) {
     inv(v) { const r = v - c; return r < 0 ? Math.asinh((r / Ln) * sn) / kn : Math.asinh((r / Lp) * sp) / kp; },
   };
 }
-const WARP_X = makeWarp(0, 1275, 1275, 2.4, 2.4);
-const WARP_Z = makeWarp(0, 1100, 650, 2.5, 1.5);
+// piecewise-linear warp in z: uniform ~12 m cells from the falls to the beach, coarse beyond
+function makePiecewise(knotsT, knotsV) {
+  return {
+    at(t) { const u = (t + 1) / 2; for (let i = 1; i < knotsT.length; i++) if (u <= knotsT[i]) return knotsV[i - 1] + (knotsV[i] - knotsV[i - 1]) * (u - knotsT[i - 1]) / (knotsT[i] - knotsT[i - 1]); return knotsV[knotsV.length - 1]; },
+    inv(v) { for (let i = 1; i < knotsV.length; i++) if (v <= knotsV[i]) return (knotsT[i - 1] + (knotsT[i] - knotsT[i - 1]) * (v - knotsV[i - 1]) / (knotsV[i] - knotsV[i - 1])) * 2 - 1; return 1; },
+  };
+}
+const WARP_X = makeWarp(0, 1275, 1275, 3.0, 3.0);
+const WARP_Z = makePiecewise([0, 8 / 124, 108 / 124, 1], [-1100, -950, 270, 650]);
+
+// 1D lookup of the river centreline x and water level by z, so the terrain shader can draw crisp banks
+const RIVER_TEX_Z0 = -1000, RIVER_TEX_Z1 = 400, RIVER_TEX_N = 1024;
+function makeRiverTexture(river) {
+  const px = new Uint8Array(RIVER_TEX_N * 4);
+  for (let i = 0; i < RIVER_TEX_N; i++) {
+    const Z = RIVER_TEX_Z0 + (i + 0.5) / RIVER_TEX_N * (RIVER_TEX_Z1 - RIVER_TEX_Z0);
+    const inside = river && Z > river.zStart - 2 && Z < river.zEnd;
+    const xv = Math.round(clamp(((inside ? river.riverX(Z) : 0) + 128) / 256, 0, 1) * 65535);
+    const lv = Math.round(clamp((inside ? river.level(Z) : -50) / 256, 0, 1) * 65535);
+    px[i * 4] = xv >> 8; px[i * 4 + 1] = xv & 255; px[i * 4 + 2] = lv >> 8; px[i * 4 + 3] = lv & 255;
+  }
+  const t = new THREE.DataTexture(px, RIVER_TEX_N, 1, THREE.RGBAFormat);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
+}
 
 // ---------- Terrain mesh + ground query that matches the triangles ----------
-export function buildTerrain(sample, quality) {
+export function buildTerrain(sample, quality, river) {
   const NX = quality === 'high' ? 280 : 150;
   const NZ = quality === 'high' ? 230 : 124;
   const { x0, x1, z0, z1 } = BOUNDS;
@@ -75,13 +164,12 @@ export function buildTerrain(sample, quality) {
   XS[0] = x0; XS[NX] = x1; ZS[0] = z0; ZS[NZ] = z1;
   const heights = new Float32Array(W * Hn);
   const pos = new Float32Array(W * Hn * 3);
-  const aStream = new Float32Array(W * Hn);
   const aVar = new Float32Array(W * Hn);
   const vn = makeNoise(99);
   for (let j = 0; j < Hn; j++) for (let i = 0; i < W; i++) {
     const x = XS[i], z = ZS[j], k = j * W + i;
     const r = sample(x, z);
-    heights[k] = r.h; aStream[k] = r.stream;
+    heights[k] = r.h;
     aVar[k] = vn.noise(x * 0.012, z * 0.044) * 0.6 + vn.noise(x * 0.002, z * 0.002) * 0.4;
     pos[k * 3] = x; pos[k * 3 + 1] = r.h; pos[k * 3 + 2] = z;
   }
@@ -94,7 +182,6 @@ export function buildTerrain(sample, quality) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('aStream', new THREE.BufferAttribute(aStream, 1));
   geo.setAttribute('aVar', new THREE.BufferAttribute(aVar, 1));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
@@ -117,18 +204,20 @@ export function buildTerrain(sample, quality) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: SUN }, uFog: { value: FOG_COLOR }, uFogD: { value: FOG_DENSITY }, uTime: { value: 0 },
+      uRiver: { value: makeRiverTexture(river) }, uRiverZ: { value: new THREE.Vector2(RIVER_TEX_Z0, RIVER_TEX_Z1) },
     },
     vertexShader: /* glsl */ `
-      attribute float aStream; attribute float aVar;
-      varying vec3 vW; varying vec3 vN; varying float vStream; varying float vVar;
+      attribute float aVar;
+      varying vec3 vW; varying vec3 vN; varying float vVar;
       void main(){
         vec4 w = modelMatrix * vec4(position,1.0);
-        vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vStream = aStream; vVar = aVar;
+        vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vVar = aVar;
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uSun; uniform vec3 uFog; uniform float uFogD; uniform float uTime;
-      varying vec3 vW; varying vec3 vN; varying float vStream; varying float vVar;
+      uniform sampler2D uRiver; uniform vec2 uRiverZ;
+      varying vec3 vW; varying vec3 vN; varying float vVar;
       void main(){
         vec3 N = normalize(vN);
         float slope = 1.0 - N.y;
@@ -150,8 +239,20 @@ export function buildTerrain(sample, quality) {
         vec3 col = mix(S, L, lit);
         col = mix(S*0.84, col, smoothstep(-0.12, -0.08, ndl));     // deep core shadow band
         col *= 1.0 + 0.07*smoothstep(0.80, 0.84, ndl);              // tiny highlight band
-        // stream + wet sand + foam at waterline
-        col = mix(col, vec3(0.36,0.78,0.86), smoothstep(0.35,0.6,vStream));
+        // river banks, shaded per pixel from the river centreline + water level (no grid smear)
+        float rz = (vW.z - uRiverZ.x) / (uRiverZ.y - uRiverZ.x);
+        if (rz > 0.0 && rz < 1.0) {
+          vec4 rt = texture2D(uRiver, vec2(rz, 0.5));
+          float rx = (rt.r * 255.0 * 256.0 + rt.g * 255.0) / 65535.0 * 256.0 - 128.0;
+          float rl = (rt.b * 255.0 * 256.0 + rt.a * 255.0) / 65535.0 * 256.0;
+          float near = (1.0 - smoothstep(18.0, 22.0, abs(vW.x - rx))) * step(0.02, rl);
+          float above = h - rl;
+          vec3 pebL = vec3(0.86,0.80,0.66), pebS = vec3(0.60,0.58,0.56);
+          vec3 peb = mix(pebS, pebL, lit);
+          float band = (1.0 - smoothstep(0.45, 0.6, above + vVar*0.25)) * near;
+          col = mix(col, peb, band);
+          col = mix(col, peb*vec3(0.72,0.74,0.70), (1.0 - smoothstep(0.06, 0.16, above)) * near);   // wet edge
+        }
         float wet = smoothstep(0.9, 0.2, h);
         col = mix(col, col*vec3(0.85,0.86,0.82), wet*sand);
         float foam = smoothstep(0.35, 0.05, abs(h - 0.12 - 0.12*sin(uTime*1.3 + vW.x*0.08)));
@@ -177,8 +278,8 @@ export function makeToonGradient() {
   return tex;
 }
 
-export function buildTrees(ground, quality, gradientMap) {
-  const COUNT = quality === 'high' ? 700 : 320;
+export function buildTrees(ground, quality, gradientMap, river = null) {
+  const COUNT = quality === 'high' ? 700 : 300;
   const geo = new THREE.IcosahedronGeometry(1, 1);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const outMat = new THREE.MeshBasicMaterial({ color: 0x173b33, side: THREE.BackSide });
@@ -214,8 +315,10 @@ export function buildTrees(ground, quality, gradientMap) {
     if (sl > 1.1) continue;
     const dens = n.fbm(lx * 0.03, lz * 0.03, 2) + 0.15 - sl * 0.25;
     if (n.rnd() > dens + 0.35) continue;
-    if (Math.abs(x) < 22 && z > -750) continue; // keep the valley-floor trail open
-    if (Math.abs(x) < 60 && z > -750 && n.rnd() < 0.6) continue;
+    const rx = river ? x - river.riverX(z) : x;
+    if (river && river.edgeDist(x, z) < 9) continue;           // keep trees out of the river and off its banks
+    if (Math.abs(rx) < 22 && z > -880) continue; // keep the valley-floor trail open
+    if (Math.abs(rx) < 60 && z > -880 && n.rnd() < 0.6) continue;
     const r = 3 + n.rnd() * 4.5; // canopy 6-15 m across
     p.set(x, h + r * 0.35, z);
     q.setFromEuler(new THREE.Euler(0, n.rnd() * 6.28, 0));

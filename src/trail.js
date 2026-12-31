@@ -6,16 +6,19 @@ import { makeNoise } from './noise.js';
 // marker reachable at climbing Lv 1 (each step and each cell must be below ~50°).
 const STEP = 4, MAX_EDGE_DEG = 46, MAX_CELL_DEG = 50;
 
-export function planTrail(ground, spawn, region = { x0: -600, x1: 600, z0: -900, z1: 300 }) {
+export function planTrail(ground, spawn, region = { x0: -600, x1: 600, z0: -900, z1: 300 }, waterAt = null) {
   const W = Math.floor((region.x1 - region.x0) / STEP) + 1, H = Math.floor((region.z1 - region.z0) / STEP) + 1;
   const hx = (i) => region.x0 + i * STEP, hz = (j) => region.z0 + j * STEP;
-  const h = new Float32Array(W * H), ok = new Uint8Array(W * H);
+  const h = new Float32Array(W * H), ok = new Uint8Array(W * H), dry = new Uint8Array(W * H);
   const tanE = Math.tan(MAX_EDGE_DEG * Math.PI / 180) * STEP, tanC = Math.tan(MAX_CELL_DEG * Math.PI / 180);
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     const x = hx(i), z = hz(j), g = ground(x, z), k = j * W + i;
     h[k] = g;
     const sx = (ground(x + 0.8, z) - ground(x - 0.8, z)) / 1.6, sz = (ground(x, z + 0.8) - ground(x, z - 0.8)) / 1.6;
-    ok[k] = g > 0.3 && Math.hypot(sx, sz) < tanC ? 1 : 0;
+    const wd = waterAt ? waterAt(x, z).depth : (g < 0 ? -g : 0);
+    dry[k] = wd <= 0.05 ? 1 : 0;
+    // walkable: dry ground or wadeable water (deep pools and the sea block the flood fill)
+    ok[k] = g > -0.5 && wd < 0.85 && Math.hypot(sx, sz) < tanC ? 1 : 0;
   }
   const reach = new Uint8Array(W * H);
   const si = Math.round((spawn.x - region.x0) / STEP), sj = Math.round((spawn.z - region.z0) / STEP);
@@ -37,7 +40,7 @@ export function planTrail(ground, spawn, region = { x0: -600, x1: 600, z0: -900,
     for (let j = 0; j < H; j++) {
       const z = hz(j); if (Math.abs(z - zt) > 16) continue;
       for (let i = 0; i < W; i++) {
-        const x = hx(i), k = j * W + i; if (!reach[k] || Math.abs(x) > 200) continue;
+        const x = hx(i), k = j * W + i; if (!reach[k] || !dry[k] || Math.abs(x) > 200) continue;
         const score = h[k] + Math.abs(z - zt) * 0.1 + Math.abs(x) * 0.01;
         if (!best || score < best.score) best = { x, z, score };
       }
@@ -48,7 +51,7 @@ export function planTrail(ground, spawn, region = { x0: -600, x1: 600, z0: -900,
   let look = null;
   for (const pass of [(x, z) => x < -150 && z > -250, (x, z) => z > -250, () => true]) {
     for (let k = 0; k < W * H; k++) {
-      if (!reach[k]) continue;
+      if (!reach[k] || !dry[k]) continue;
       const i = k % W, x = hx(i), z = hz((k - i) / W); if (!pass(x, z)) continue;
       if (!look || h[k] > look.h) look = { x, z, h: h[k] };
     }
@@ -56,10 +59,11 @@ export function planTrail(ground, spawn, region = { x0: -600, x1: 600, z0: -900,
   }
   if (look) markers.push({ x: look.x, z: look.z, kind: 'lookout' });
   let reachable = 0; for (let k = 0; k < W * H; k++) reachable += reach[k];
-  return { markers, reachable };
+  const isReachable = (x, z) => { const i = Math.round((x - region.x0) / STEP), j = Math.round((z - region.z0) / STEP); return i >= 0 && j >= 0 && i < W && j < H && reach[j * W + i] === 1; };
+  return { markers, reachable, isReachable };
 }
 
-export function buildMarkers(ground, markers, gradientMap) {
+export function buildMarkers(ground, markers, gradientMap, rocks = []) {
   const group = new THREE.Group();
   const n = makeNoise(31);
   const stones = [];
@@ -73,17 +77,20 @@ export function buildMarkers(ground, markers, gradientMap) {
     }
     m.top = y; m.y0 = y0; m.stoneStart = stones.length - count; m.stoneCount = count;
   }
+  // river boulders share this instanced mesh (no extra draw calls)
+  const rockStart = stones.length;
+  for (const r of rocks) stones.push({ x: r.x, y: r.y, z: r.z, r: r.r, rot: n.rnd() * 6 });
   const geo = new THREE.IcosahedronGeometry(1, 0);
   const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap });
   const out = new THREE.MeshBasicMaterial({ color: 0x14213a, side: THREE.BackSide });
   const im = new THREE.InstancedMesh(geo, mat, stones.length), om = new THREE.InstancedMesh(geo, out, stones.length);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler();
-  const stoneCol = new THREE.Color('#b9b2a4'), doneCol = new THREE.Color('#ffd86b');
+  const stoneCol = new THREE.Color('#b9b2a4'), doneCol = new THREE.Color('#ffd86b'), rockCol = new THREE.Color('#8f8a86');
   stones.forEach((s, i) => {
     Q.setFromEuler(E.set(0, s.rot, 0)); P.set(s.x, s.y, s.z);
     S.set(s.r, s.r * 0.55, s.r); im.setMatrixAt(i, M.compose(P, Q, S));
     S.multiplyScalar(1.12); om.setMatrixAt(i, M.compose(P, Q, S));
-    im.setColorAt(i, stoneCol);
+    im.setColorAt(i, i >= rockStart ? rockCol : stoneCol);
   });
   im.computeBoundingSphere(); om.computeBoundingSphere();
   group.add(im, om);
