@@ -17,6 +17,18 @@ const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
   // rope swing helpers: stand at the deck, grab, swing, let go at the sweet spot
   const ROPE = process.argv.includes('--rope') || process.argv.includes('--rope-clip');
   // v0.4 combo shots: swing release -> run -> running slide -> slide dive, combo climbing
+  if (process.argv.includes('--lookup')) {
+    // v0.4.1: tilted up from under the first swing banyan, cliffs + canopy + sky
+    for (const [w, h, mobile, name] of [[1280, 800, false, 'look-up-1280.png'], [390, 844, true, 'look-up-390.png']]) {
+      const { ctx, page, errs } = await mk(w, h, mobile, '?manual=1&reset=1' + (mobile ? '' : '&quality=high'));
+      const v = await page.evaluate(() => { const g = window.__game, s = g.swings[0], b = g.banyans[0];
+        g.teleport(b.x - s.u.x * 7 + s.vv.x * 3, b.z - s.u.z * 7 + s.vv.z * 3);
+        g.cam.yaw = Math.atan2(b.x - g.pos.x, b.z - g.pos.z) - 0.35; g.cam.pitch = -0.95; g.advance(1 / 30, 30); return g.view; });
+      await page.waitForTimeout(600); await page.screenshot({ path: 'shots/' + name });
+      console.log(name, 'looking ' + v.elevDeg.toFixed(0) + ' deg up, camera ' + v.clear.toFixed(2) + ' m above ground', errs.length, 'errors'); await ctx.close();
+    }
+    await browser.close(); return;
+  }
   const COMBO = process.argv.includes('--combo') || process.argv.includes('--combo-clip');
   if (COMBO) {
     // one scripted step of the combo run; returns the phase. All input goes through the same queues as keys/touch.

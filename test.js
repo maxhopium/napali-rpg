@@ -526,6 +526,47 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     await ctx.close();
   }
 
+  console.log('v0.4.1 look up: pitch range, camera stays above terrain, mouse + touch drag');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?manual=1&reset=1');
+    // mouse: drag upward on the canvas tilts the view up, to the clamp
+    await page.evaluate(() => { const g = window.__game; g.cam.pitch = 0.08; g.advance(1 / 30, 2); });
+    const m0 = await page.evaluate(() => window.__game.view.pitch);
+    await page.mouse.move(640, 600); await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(640, 600 - i * 50);
+    await page.mouse.up();
+    const mv = await page.evaluate(() => { const g = window.__game; g.advance(1 / 30, 20); return g.view; });
+    ok(mv.pitch < m0 - 0.5 && mv.pitch === mv.pitchMin && mv.elevDeg >= 60,
+      'mouse drag up tilts the view: pitch ' + m0.toFixed(2) + ' -> ' + mv.pitch.toFixed(2) + ' rad (clamp), camera looks ' + mv.elevDeg.toFixed(0) + '° above horizontal (>= 60°)');
+    // pitched all the way up at several spots (open floor, under a banyan at a swing deck, at a cliff foot, beach): never inside terrain
+    const spots = await page.evaluate(() => { const g = window.__game, s = g.swings[0], out = [];
+      const pts = [[0, 120], [s.grabAt.x, s.grabAt.z], [g.valleyX(-470) + 70, -470], [g.valleyX(-700) - 60, -700], [g.banyans[3].x + 4, g.banyans[3].z]];
+      for (const [x, z] of pts) { g.teleport(x, z); g.cam.pitch = -5;
+        let minClear = 99, minElev = 99;
+        for (let k = 0; k < 8; k++) { g.cam.yaw = k * Math.PI / 4; g.advance(1 / 30, 12); const v = g.view; minClear = Math.min(minClear, v.clear, v.clearAround); minElev = Math.min(minElev, v.elevDeg); }
+        out.push({ minClear, minElev, d: g.view.distToHiker }); }
+      g.cam.pitch = 0.08; g.advance(1 / 30, 10); out.back = g.view.elevDeg; return { out, back: g.view.elevDeg }; });
+    ok(spots.out.every((q) => q.minClear >= 0.3 && q.minElev >= 60),
+      'pitched fully up at 5 spots x 8 headings (floor, swing deck, two cliff feet, banyan): camera stays >= ' + Math.min(...spots.out.map((q) => q.minClear)).toFixed(2) + ' m above the terrain, view >= ' + Math.min(...spots.out.map((q) => q.minElev)).toFixed(0) + '° up, boom ' + Math.min(...spots.out.map((q) => q.d)).toFixed(1) + '-' + Math.max(...spots.out.map((q) => q.d)).toFixed(1) + ' m from the hiker');
+    ok(spots.back < 0, 'dragging back down restores the normal over-the-shoulder view (looking ' + spots.back.toFixed(0) + '° down at the hiker)');
+    ok(log.length === 0, '0 console errors in the look-up checks' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    const { ctx, page, log } = await open(browser, 390, 844, '?manual=1&reset=1', true);
+    const cdp = await ctx.newCDPSession(page);
+    const p0 = await page.evaluate(() => { const g = window.__game; g.cam.pitch = 0.08; g.advance(1 / 30, 2); return g.view.pitch; });
+    // a real touch drag in the open sky area (clear of the joystick and buttons)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 560, id: 1 }] });
+    for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: 560 - i * 40, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const tv = await page.evaluate(() => { const g = window.__game; g.advance(1 / 30, 20); return { ...g.view, sw: document.documentElement.scrollWidth, iw: innerWidth }; });
+    ok(tv.pitch < p0 - 0.5 && tv.elevDeg >= 60 && tv.clear >= 0.3 && tv.sw <= tv.iw,
+      'touch drag up tilts the view at 390: pitch ' + p0.toFixed(2) + ' -> ' + tv.pitch.toFixed(2) + ' rad, looking ' + tv.elevDeg.toFixed(0) + '° up, camera ' + tv.clear.toFixed(2) + ' m above ground, no overflow');
+    ok(log.length === 0, '0 console errors in the touch look-up check' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+
   console.log('Performance (headless Chrome, SwiftShader software WebGL)');
   for (const [w, h, mobile, q] of [[390, 844, true, '?quality=low'], [1280, 800, false, '']]) {
     const { ctx, page } = await open(browser, w, h, q, mobile);

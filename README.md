@@ -23,13 +23,17 @@ python3 -m http.server 8737
 | --- | --- | --- |
 | Move | WASD or arrow keys | on-screen joystick (bottom left) |
 | Sprint | hold Shift | hold the Sprint button (bottom right) |
-| Look around | drag with the mouse, wheel to zoom (2.5–40 m) | drag anywhere outside the joystick |
+| Look around | drag with the mouse, wheel to zoom (2.5–40 m); drag up to look up (to ~69° above horizontal) | drag anywhere outside the joystick; drag up to look up |
 | Grab / let go of a rope | E (prompt "E to grab" near a launch deck) | Grab / Let go button (right side, above Sprint) |
 | Pump a swing | W/S (forward/back toward the far bank) | joystick forward/back |
 | Jump / Dive | Space (hold Space while letting go of a rope to dive) | Jump button (reads "Dive" near deep water or in the air; hold it while letting go) |
 | Slide | C or Ctrl (again to stop) | Slide button (above Jump) |
 | Mute / unmute | M | speaker button (top right) |
 | fps readout | F | add `?fps=1` |
+
+**Looking up (v0.4.1).** Dragging up past level tilts the view up to about 69° above horizontal, so you can see the
+cliffs, the banyan canopy and the sky. While you look up, the camera drops in low and close behind the hiker (1–2.5 m),
+and the usual camera collision and ground clamp still keep it out of the terrain.
 
 ## Movement and combos (v0.4)
 

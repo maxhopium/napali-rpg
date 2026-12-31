@@ -139,12 +139,15 @@ joyEl.addEventListener('pointerup', joyEnd); joyEl.addEventListener('pointercanc
 
 // camera orbit
 const cam = { yaw: 0, pitch: 0.08, dist: 5 }; // ~5 m behind, ~2 m up
+// pitch > 0 orbits up and looks down at the hiker; pitch < 0 is "look up": the camera drops in low and
+// close behind the hiker and tilts up toward the cliffs, canopy and sky (up to ~69° above horizontal)
+const PITCH_MIN = -1.2, PITCH_MAX = 1.1;
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || drag.id !== e.pointerId) return;
   cam.yaw -= (e.clientX - drag.x) * 0.006;
-  cam.pitch = Math.min(1.1, Math.max(-0.08, cam.pitch + (e.clientY - drag.y) * 0.004));
+  cam.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, cam.pitch + (e.clientY - drag.y) * 0.004));
   drag.x = e.clientX; drag.y = e.clientY;
 });
 const dragEnd = (e) => { if (drag && drag.id === e.pointerId) drag = null; };
@@ -331,13 +334,19 @@ function boomLimit(tx, ty, tz, dx, dy, dz, dist) {
   }
   return safe;
 }
+const lookUpAim = new THREE.Vector3();
 function placeCamera(dt, snap) {
+  cam.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, cam.pitch));
   tgt.set(player.pos.x, player.pos.y + 1.35, player.pos.z);
   lookAt.lerp(tgt, snap ? 1 : 1 - Math.exp(-dt * 10));
-  const cp = Math.cos(cam.pitch);
-  let dx = -Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch) + 0.35 / cam.dist, dz = -Math.cos(cam.yaw) * cp;
+  // look-up blend: 0 at the normal orbit, 1 once tilted ~20° up
+  const up = sstep01(-cam.pitch / 0.35);
+  const orbitPitch = Math.max(cam.pitch, -0.08);
+  const cp = Math.cos(orbitPitch);
+  let dx = -Math.sin(cam.yaw) * cp, dy = Math.sin(orbitPitch) + 0.35 / cam.dist - 0.3 * up, dz = -Math.cos(cam.yaw) * cp;
   const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
-  const len = cam.dist * dl;
+  // looking up pulls the boom in close behind the hiker (and low, via the ground clamp below)
+  const len = cam.dist * dl * (1 - 0.55 * up);
   const safe = boomLimit(lookAt.x, lookAt.y, lookAt.z, dx, dy, dz, len);
   // pull in immediately, ease back out
   boom = snap || safe < boom ? safe : boom + (safe - boom) * (1 - Math.exp(-dt * 2.5));
@@ -346,8 +355,15 @@ function placeCamera(dt, snap) {
   const gy = groundAround(desired.x, desired.z, 0.5) + CAM_CLEAR;
   if (desired.y < gy) desired.y = gy;
   camera.position.copy(desired).add(kick.update(dt));
-  camera.lookAt(lookAt.x, lookAt.y + 0.25, lookAt.z);
+  if (up > 0) {
+    // aim along the view yaw, tilted up by the (negative) pitch; blend from looking at the hiker
+    const el = Math.max(0, -cam.pitch), ce = Math.cos(el);
+    lookUpAim.set(camera.position.x + Math.sin(cam.yaw) * ce * 30, camera.position.y + Math.sin(el) * 30, camera.position.z + Math.cos(cam.yaw) * ce * 30);
+    lookUpAim.x = lookAt.x + (lookUpAim.x - lookAt.x) * up; lookUpAim.y = lookAt.y + 0.25 + (lookUpAim.y - lookAt.y - 0.25) * up; lookUpAim.z = lookAt.z + (lookUpAim.z - lookAt.z) * up;
+    camera.lookAt(lookUpAim);
+  } else camera.lookAt(lookAt.x, lookAt.y + 0.25, lookAt.z);
 }
+function sstep01(t) { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); }
 // does the segment from the camera to the hiker's head stay above the terrain? (used by tests)
 function lineOfSight() {
   const a = camera.position, b = tgt; let minClear = Infinity;
@@ -497,6 +513,8 @@ window.__game = {
   get fx() { return { dust: dust.alive, spray: spray.alive, squash: squash.s, fovKick: kick.fov }; },
   get audio() { return { ready: sfxState.ready, muted: sfxState.muted, played: { ...sfxState.played } }; },
   slideLimits: { min: SLIDE_MIN, max: SLIDE_MAX }, diveMin: DIVE_MIN, comboWindow: COMBO_WINDOW,
+  get view() { const d = camera.getWorldDirection(new THREE.Vector3()), p = camera.position;
+    return { elevDeg: Math.asin(d.y) * 180 / Math.PI, pitch: cam.pitch, pitchMin: PITCH_MIN, camY: p.y, clear: p.y - ground(p.x, p.z), clearAround: p.y - groundAround(p.x, p.z, 0.5), distToHiker: Math.hypot(p.x - player.pos.x, p.y - player.pos.y - 1.35, p.z - player.pos.z) }; },
   slopeDeg(x, z) { return moves.slopeAt(x, z).deg; },
   fxBurst() { const p = player.pos; spray.emit(p.x + 3, p.y, p.z + 3, 60, { speed: 3, up: 7, life: 2.5 }); dust.emit(p.x, p.y, p.z, 20, { speed: 1.5, up: 1.5, life: 2.5 }); },
   debugView(px, py, pz, tx, ty, tz) {
