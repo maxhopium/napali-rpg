@@ -130,3 +130,9 @@ body.touch #jump,body.touch #slide{display:block}
 /* v0.7.1: on narrow screens the results card owns the top of the screen; the HUD steps aside while it shows */
 @media (max-width:700px){body.card-open #badge,body.card-open #panel,body.card-open #runhud,body.card-open #toast,body.card-open #pop,body.card-open #combo,body.card-open #current,body.card-open #teaser,body.card-open #prompt,body.card-open #campbtn,body.card-open #mute{visibility:hidden}}
 #card .miss{background:#eef6fb;border-radius:8px;padding:8px 10px;margin:4px 0 8px;font-size:13px;line-height:1.35;color:#123a5c}
+/* v0.13 alive world */
+#clock{position:fixed;left:50%;top:8px;transform:translateX(-50%);font:600 12px system-ui;color:#fff;background:rgba(10,30,25,.55);padding:3px 10px;border-radius:9px;z-index:20;pointer-events:none}
+#campmenu .fauna{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:12px}
+#campmenu .fa{opacity:.55}
+#campmenu .fa.seen{opacity:1}
+#journalnote{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);font:600 13px system-ui;color:#fff;background:rgba(10,30,25,.7);padding:4px 12px;border-radius:10px;z-index:20;pointer-events:none}

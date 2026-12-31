@@ -1124,6 +1124,87 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(PB.riding && PB.rows.every((r) => r.calls <= 31 && r.tris <= 97000) && ph.log.length === 0, '390 low phone budget while riding with the dog: ' + PB.rows.map((r) => r.calls + '/' + r.tris).join(', ') + ' (≤31 calls, ≤97k tris)');
     await ph.ctx.close();
   }
+  console.log('v0.13 alive world: day/night, campfires, wildlife');
+  {
+    const { ctx, page, log } = await open(browser, 1280, 800, '?quality=high&terrain=dem&reset=1&manual=1');
+    const C = await page.evaluate(() => { const g = window.__game, a = g.alive; const h0 = a.hour; g.advance(1 / 30, 300, false); const h1 = a.hour;
+      const rate = ((h1 - h0 + 24) % 24) / 10; return { h0, h1, cycleMin: 24 / rate / 60 }; });
+    ok(C.h1 > C.h0 && C.cycleMin >= 12 && C.cycleMin <= 16, 'day/night: the clock advances (' + C.h0.toFixed(2) + ' → ' + C.h1.toFixed(2) + ' h in 10 s) and a full cycle takes ' + C.cycleMin.toFixed(1) + ' min (12–16)');
+    const N = await page.evaluate(() => { const g = window.__game, a = g.alive;
+      const lum = () => { g.advance(1 / 30, 3, true); const c = document.getElementById('c'), t = document.createElement('canvas'); t.width = 160; t.height = 90; const x = t.getContext('2d'); x.drawImage(c, 0, 0, 160, 90);
+        const d = x.getImageData(0, 0, 160, 90).data; let all = 0, hero = 0, hn = 0; for (let y = 0; y < 90; y++) for (let xx = 0; xx < 160; xx++) { const i = (y * 160 + xx) * 4, l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; all += l;
+          if (xx > 70 && xx < 90 && y > 42 && y < 80) { hero += l; hn++; } } return { all: all / (160 * 90), hero: hero / hn }; };
+      a.setHour(11); const day = lum(); a.setHour(22); const night = lum(); return { day, night, dn: a.DN.value.toArray(), heroU: a.HERO.value.toArray(), phase: a.phase }; });
+    ok(N.phase === 'night' && N.night.all < N.day.all * 0.7 && N.night.all > 12, 'night darkens the scene: mean brightness ' + N.day.all.toFixed(0) + ' by day → ' + N.night.all.toFixed(0) + ' at night');
+    ok(N.night.hero > N.night.all * 0.6 && N.heroU[0] > N.dn[0] * 1.5, 'the hero stays visible at night (hero region ' + N.night.hero.toFixed(0) + ' vs scene ' + N.night.all.toFixed(0) + ', hero kept brighter: ' + N.heroU.map((v) => v.toFixed(2)).join('/') + ' vs world ' + N.dn.map((v) => v.toFixed(2)).join('/') + ')');
+    const T = await page.evaluate(() => { const g = window.__game, a = g.alive; const cnt = (h, f) => { a.setHour(h); for (let i = 0; i < 2; i++) g.advance(1 / 30, 1, true); return a.agents.filter((x) => f(x) && x.on).length; };
+      const r = { day: cnt(12, (x) => x.sp === 'pueo'), dusk: cnt(18.8, (x) => x.sp === 'pueo'), night: cnt(22, (x) => x.sp === 'pueo'), seaDay: cnt(12, (x) => x.group === 'seabird'), seaNight: cnt(22, (x) => x.group === 'seabird') }; a.setHour(11); return r; });
+    ok(T.day === 0 && T.dusk > 0 && T.night > 0 && T.seaDay > 0 && T.seaNight === 0, 'time of day: pueo out at dusk (' + T.dusk + ') and night (' + T.night + '), none at noon (' + T.day + '); seabirds by day (' + T.seaDay + '), none at night (' + T.seaNight + ')');
+    const J = await page.evaluate(() => { const g = window.__game, a = g.alive; const before = a.seenCount; const f = a.agents.find((x) => x.group === 'forest');
+      g.teleport(f.hx, f.hz + 3); g.cam.yaw = Math.atan2(f.hx - g.pos.x, f.hz - g.pos.z); for (let i = 0; i < 90; i++) g.advance(1 / 30, 1, true);
+      const seen = !!a.seen[f.sp]; g.loop.openCamp(); const html = document.getElementById('campmenu').innerHTML; g.loop.closeCamp();
+      return { before, after: a.seenCount, seen, sp: f.sp, listed: html.includes('Animals seen'), ticked: html.includes('☑'), stored: localStorage.getItem('napali-rpg:alive') }; });
+    ok(J.seen && J.after > J.before && J.listed && J.ticked && /seen/.test(J.stored || ''), 'fauna journal: seeing a ' + J.sp + ' ticks it off (' + J.before + ' → ' + J.after + '), the Camp menu lists Animals seen, and it is saved');
+    ok(log.length === 0, 'alive world: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const page = await ctx.newPage(); const log = [];
+    page.on('pageerror', (e) => log.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') log.push(m.text()); });
+    await page.goto(BASE + '?quality=high&terrain=dem&reset=1&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    const F = await page.evaluate(() => { const g = window.__game, a = g.alive; const st = a.sites[0];
+      g.teleport(st.x + 2.2, st.z); g.advance(1 / 30, 2, true); g.press('grab'); g.advance(1 / 30, 2, true); const noSticks = a.fires.length;
+      const s = a.stickList.find((q) => !q.taken); g.teleport(s.x, s.z); g.advance(1 / 30, 2, true); const sticks = a.sticks;
+      g.teleport(st.x + 2.2, st.z); g.advance(1 / 30, 2, true); const prompt = g.promptText; g.press('grab'); g.advance(1 / 30, 2, true);
+      g.stamina = 20; for (let i = 0; i < 60; i++) g.advance(1 / 30, 1, i === 59); const stam = g.loop.stamina;
+      return { noSticks, sticks, prompt, fires: a.fires.slice(), respawn: a.respawn, stam }; });
+    ok(F.noSticks === 0 && F.sticks >= 1 && F.fires.length === 1 && /fire/i.test(F.prompt), 'campfire: E without sticks lights nothing, walking over a stick gathers it (' + F.sticks + '), E at the ring lights it (prompt "' + F.prompt + '")');
+    ok(F.stam > 30 && F.respawn === 0, 'campfire: standing by the fire restores stamina (20 → ' + F.stam.toFixed(0) + ' in 2 s) and saves it as the respawn spot');
+    await page.goto(BASE + '?quality=high&terrain=dem&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    const R = await page.evaluate(() => { const g = window.__game, a = g.alive; g.advance(1 / 30, 3, true); return { fires: a.fires.slice(), d: Math.hypot(g.pos.x - a.sites[0].x, g.pos.z - a.sites[0].z) }; });
+    ok(R.fires.length === 1 && R.d < 4, 'campfire: after a reload the fire is still lit and you respawn beside it (' + R.d.toFixed(1) + ' m away)');
+    ok(log.length === 0, 'campfire: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+  }
+  {
+    const ph = await open(browser, 390, 844, '?quality=low&terrain=dem&reset=1&manual=1&time=night', true);
+    const views = await ph.page.evaluate(() => { const g = window.__game, a = g.alive; const L = g.landmarks.list; const out = [];
+      const t = g.pos; out.push({ id: 'beach', x: t.x, z: t.z });
+      const mid = a.trailAt(1300); out.push({ id: 'trail-middle', x: mid.x, z: mid.z });
+      for (const id of ['sea-cave', 'bamboo', 'coffee-ruins', 'first-crossing', 'stone-walls', 'falls']) { const v = L.find((l) => l.id === id).view; out.push({ id, x: v.x, z: v.z }); }
+      return out; });
+    const rows = [];
+    for (const v of views) {
+      const r = await ph.page.evaluate((v) => { const g = window.__game, a = g.alive; g.teleport(v.x, v.z);
+        let best = 0, bd = 1e9; a.sites.forEach((s, i) => { const d = Math.hypot(s.x - v.x, s.z - v.z); if (d < bd) { bd = d; best = i; } });
+        if (!a.fires.includes(best)) a.fires.push(best);
+        for (let i = 0; i < 40; i++) g.advance(1 / 30, 1, true);
+        return { id: v.id, calls: g.stats.calls, tris: g.stats.triangles, animals: a.drawnAnimals }; }, v);
+      rows.push(r);
+    }
+    const ride = await ph.page.evaluate(() => { const g = window.__game, H = g.hogs, L = g.loop, d = g.dem, a = g.alive;
+      L.setCamp(2); L.addPouch('guava', 1); const b = H.list[1]; g.teleport(b.x - 1.6, b.z); H.place(1, b.x, b.z, 0);
+      g.setVirtualInput({ f: 0, s: 0, sneak: true }); g.advance(1 / 30, 3, false); g.press('grab'); g.advance(1 / 30, 3, false); g.setVirtualInput(null); g.advance(1 / 30, 25, false); g.press('grab'); g.advance(1 / 30, 2, false);
+      let worst = { calls: 0, tris: 0 };
+      for (let i = 0; i < 120; i++) { const ar = d.trailArc(g.pos.x, g.pos.z), q = d.trailPoint(Math.round((ar ? ar.s : 0) / 2) + 6); g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 1, true);
+        if (i >= 30) { worst.calls = Math.max(worst.calls, g.stats.calls); worst.tris = Math.max(worst.tris, g.stats.triangles); } }
+      g.setVirtualInput(null); return { id: 'riding', riding: H.riding, ...worst, animals: a.drawnAnimals }; });
+    rows.push(ride);
+    ok(rows.every((r) => r.calls <= 31 && r.tris <= 97000) && ride.riding && ph.log.length === 0, '390 low phone budget at night with a fire and wildlife: ' + rows.map((r) => r.id + ' ' + r.calls + '/' + r.tris + ' (' + r.animals + ' animals)').join(', ') + ' (≤31 calls, ≤97k tris)' + (ph.log.length ? ' log: ' + ph.log.join(' | ') : ''));
+    await ph.ctx.close();
+    const dd = await open(browser, 390, 844, '?quality=low&terrain=dem&reset=1&manual=1&time=day', true), drows = [];
+    for (const v of views) {
+      const r = await dd.page.evaluate((v) => { const g = window.__game, a = g.alive; g.teleport(v.x, v.z); for (let i = 0; i < 40; i++) g.advance(1 / 30, 1, true); return { id: v.id, calls: g.stats.calls, tris: g.stats.triangles, animals: a.drawnAnimals }; }, v);
+      drows.push(r);
+    }
+    ok(drows.every((r) => r.calls <= 31 && r.tris <= 97000) && dd.log.length === 0, '390 low phone budget by day with wildlife: ' + drows.map((r) => r.id + ' ' + r.calls + '/' + r.tris + ' (' + r.animals + ' animals)').join(', ') + ' (≤31 calls, ≤97k tris)');
+    await dd.ctx.close();
+    const hi = await open(browser, 1280, 800, '?quality=high&terrain=dem&reset=1&manual=1&time=night');
+    const hrows = [];
+    for (const v of views) { const r = await hi.page.evaluate((v) => { const g = window.__game; g.teleport(v.x, v.z); for (let i = 0; i < 40; i++) g.advance(1 / 30, 1, true); return { id: v.id, calls: g.stats.calls, tris: g.stats.triangles }; }, v); hrows.push(r); }
+    ok(hrows.every((r) => r.tris < 300000) && hi.log.length === 0, '1280 high at night under 300k tris: ' + hrows.map((r) => r.id + ' ' + r.tris).join(', '));
+    await hi.ctx.close();
+  }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

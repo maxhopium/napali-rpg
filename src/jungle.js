@@ -353,13 +353,13 @@ export function buildJungle(o) {
     { kind: 'conch', c: ['#e8b890', '#d89a78'], sx: 0.32, sz: 0.2, w: 2 },
     { kind: 'sunrise', c: ['#f07a8a', '#f4c04a'], sx: 0.26, sz: 0.24, w: 0.25 },
   ];
-  const shellCounts = {}; let shellN = 0;
+  const shellCounts = {}; let shellN = 0; const shellList = [];
   if (bp) for (let x = bp.x - 230; x < bp.x + 230; x += 1.6) for (let z = bp.z - 230; z < bp.z + 230; z += 1.6) {
     const px = x + rnd() * 1.6, pz = z + rnd() * 1.6, h = ground(px, pz); if (h < 0.15 || h > 3) continue;
     const wet = h < 1.0, drift = h > 1.6 && h < 2.6; if (!wet && !drift) continue;
     if (rnd() > (wet ? 0.22 : 0.16) || waterAt(px, pz).depth > 0 || slopeAt(px, pz, 2) > 14 || trailD(px, pz, 2) < 1.2) continue;
     let s = 0; for (const t of SHELLS) s += t.w; let r = rnd() * s, sh = SHELLS[0]; for (const t of SHELLS) { r -= t.w; if (r <= 0) { sh = t; break; } }
-    const k = 1.3 + rnd() * 0.5; addBit(px, pz, rnd() * 6.28, sh.sx * k, sh.sz * k, col(one(sh.c)), 2); shellCounts[sh.kind] = (shellCounts[sh.kind] || 0) + 1; shellN++;
+    const k = 1.3 + rnd() * 0.5; addBit(px, pz, rnd() * 6.28, sh.sx * k, sh.sz * k, col(one(sh.c)), 2); shellList.push({ x: px, z: pz, kind: sh.kind }); shellCounts[sh.kind] = (shellCounts[sh.kind] || 0) + 1; shellN++;
   }
   const genMs = performance.now() - t0;
 
@@ -557,7 +557,7 @@ export function buildJungle(o) {
     tris: { tree: drawn.tree * tGeo.attributes.position.count / 3, ros: drawn.ros * rGeo.attributes.position.count / 3, tuft: drawn.tuft * uGeo.attributes.position.count / 3, imp: drawn.imp * 8, bits: drawn.bits * 6, birds: drawn.birds * 5 },
     perInstanceTris: { tree: tGeo.attributes.position.count / 3, ros: rGeo.attributes.position.count / 3, tuft: uGeo.attributes.position.count / 3, imp: 8, bits: 6, birds: 5 },
     caps: { ...CAP }, triBudget: TRI_BUDGET, counts: { ...counts }, byLC: JSON.parse(JSON.stringify(byLC)), landcover: !!LCD, ndvi: !!(LCD && LCD.hasNdvi), byHab: JSON.parse(JSON.stringify(byHab)), bands: bands.map(({ band, tried, placed }) => ({ band, tried, placed, ratio: tried ? placed / tried : 0 })),
-    shells: { total: shellN, kinds: { ...shellCounts } }, birds: birds.map((b) => b.kind), genMs: Math.round(genMs), hDry, picked: { ...picked },
+    shells: { total: shellN, kinds: { ...shellCounts }, list: shellList }, birds: birds.map((b) => b.kind), genMs: Math.round(genMs), hDry, picked: { ...picked },
   });
   // positions of placed instances of one species (for habitat tests)
   function where(key, max = 400) { const S = SPECIES[key], ly = S.arch === 'tree' ? L.tree : S.arch === 'ros' ? L.ros : L.tuft, st = ly.stride, out = [];

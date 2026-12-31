@@ -196,7 +196,7 @@ export function buildRocks(o) {
         const hv = r.H * 0.85, rv = r.R * 0.78; ps.set(r.x, r.top - hv, r.z); qq.setFromAxisAngle(yAx, r.yaw); sc.set(rv * r.sx, hv, rv); mtx.compose(ps, qq, sc); L.m.setMatrixAt(c, mtx);
         col.setRGB(r.col[0], r.col[1], r.col[2]); L.m.setColorAt(c, col);
         L.aRock.setXYZW(c, r.seed, r.amp, r.moss, 0); L.aFoam.setXYZW(c, r.wy, r.flow, rv * 0.98, r.foam ? 1 : 0); c++; }
-      L.m.count = c; L.m.visible = c > 0; L.m.instanceMatrix.needsUpdate = true; L.m.instanceColor.needsUpdate = true; L.aRock.needsUpdate = true; L.aFoam.needsUpdate = true;
+      L.m.count = c; L.m.visible = true; // v0.13: empty instanced mesh = no draw call; avoids one-frame call spikes on the phone L.m.instanceMatrix.needsUpdate = true; L.m.instanceColor.needsUpdate = true; L.aRock.needsUpdate = true; L.aFoam.needsUpdate = true;
       drawn[li] = c; drawnTris += c * L.tris; });
     last = { x: cx, z: cz, yaw: Math.atan2(fx, fz), t: uTime.value };
   }

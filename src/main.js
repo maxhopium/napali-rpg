@@ -17,6 +17,7 @@ import { Combo, COMBO_WINDOW } from './combo.js';
 import { Particles, Squash, CamKick } from './fx.js';
 import { unlockAudio, sfx, scrapeLevel, toggleMute, sfxState } from './audio.js';
 import { Hogs, TAME_CAMP, RIDE_V, CHARGE_V, HOG_MAX_V, NOISE } from './hog.js';
+import { Alive, ALIVE_KEY } from './alive.js';
 import { SNEAK, SPRINT_SWIM, SWIM, SPRINT } from './player.js';
 
 const params = new URLSearchParams(location.search);
@@ -27,7 +28,7 @@ const quality = params.get('quality') === 'high' ? 'high' : params.get('quality'
 const manual = params.get('manual') === '1';
 const seed = parseInt(params.get('seed') || '1337', 10) || 1337;
 const SAVE_KEY = 'napali-rpg:v1:' + seed;
-if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('napali-rpg:loop'); } catch (e) { /* storage blocked */ } }
+if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('napali-rpg:loop'); localStorage.removeItem(ALIVE_KEY); } catch (e) { /* storage blocked */ } }
 
 // ---------- renderer ----------
 const canvas = document.getElementById('c');
@@ -45,7 +46,7 @@ const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 2
 const sun = new THREE.DirectionalLight(0xfff4dc, 2.6);
 sun.position.copy(SUN).multiplyScalar(100);
 scene.add(sun);
-scene.add(new THREE.HemisphereLight(0xc4ecff, 0x3d6b45, 1.1));
+const hemi = new THREE.HemisphereLight(0xc4ecff, 0x3d6b45, 1.1); scene.add(hemi);
 
 // ---------- world ----------
 // Default: the real 1:1 valley from the USGS lidar heightmap + OSM features in data/dem/ (streamed LOD chunks).
@@ -179,8 +180,8 @@ if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for
 // ?landmarks=0: the v0.9 valley without them, for before/after shots
 const landmarks = lmPlan ? buildLandmarks(lmPlan, { demW, ground, quality, grad, swingSites }) : null;
 if (landmarks) scene.add(landmarks.group);
-let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1];
-function setGov(l) { jungle.setBirds(l < 1); if (hogs) hogs.hidden = l >= 2; roosters.mesh.visible = l < 3; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 4; }
+let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1, 1, 1, 1];
+function setGov(l) { alive.trim.birds = l >= 5; alive.trim.fish = l >= 6; alive.trim.land = l >= 7; jungle.setBirds(l < 1); if (hogs) hogs.hidden = l >= 2; roosters.mesh.visible = l < 3; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 4; }
 let shotPose = null, phoneCut = 0; // test / receipt hook: a fixed eye position + look-at, hiker and dog hidden
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
@@ -388,10 +389,11 @@ function updateJumpLabel() {
 function updatePrompt() {
   let on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
   if (!on && hogs) on = hogs.riding ? 'hop off' : hogs.context === 'feed' ? 'feed ' + (loop && loop.save.pouch.guava > 0 ? '🍈' : '🍎') : hogs.context === 'ride' ? 'ride' : '';
+  if (!on && alive.context) on = alive.context === 'lit' ? 'rest by the fire' : alive.context === 'light' ? 'light a fire' : 'look at the fire ring';
   if (on === lastPrompt) return;
   lastPrompt = on;
   promptEl.classList.toggle('show', !!on); grabBtn.classList.toggle('show', !!on);
-  const LBL = { grab: 'Grab', 'let go': 'Let go', ride: 'Ride', 'hop off': 'Hop off' };
+  const LBL = { 'light a fire': 'Light', 'rest by the fire': 'Rest', 'look at the fire ring': 'Fire', grab: 'Grab', 'let go': 'Let go', ride: 'Ride', 'hop off': 'Hop off' };
   if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = LBL[on] || 'Feed'; grabBtn.classList.toggle('on', on === 'let go' || on === 'hop off'); }
 }
 const hint = document.getElementById('hint');
@@ -509,7 +511,7 @@ if (DEM) {
   const panel = document.getElementById('panel'), baseW = 172;
   loop.onGear = (e) => { panel.style.width = (baseW + (e.staminaMax - 100) * 1.6).toFixed(0) + 'px'; };
   loop.applyGear();
-  loopUI = mountLoopUI(loop, { toast: showToast, sfx,
+  loopUI = mountLoopUI(loop, { toast: showToast, sfx, journal: () => alive.journalHTML(),
     toCamp: () => { const c = loop.camp; goTo(c.x + Math.sin(c.face) * 4, c.z + Math.cos(c.face) * 4, c.face + Math.PI); },
     toGate: (i) => { if (loop.run) loop.cancelRun('left for another gate'); const g = loop.stretches[i].from; goTo(g.x - g.tx * 5, g.z - g.tz * 5, Math.atan2(g.tx, g.tz)); } });
 }
@@ -548,6 +550,15 @@ function hogJuice(dt) {
   const ph = Math.floor(b.phase / Math.PI); if (ph !== hoofPh) { hoofPh = ph; if (v > 1) sfx('hooves', v / 7); }
 }
 
+// ---------- v0.13 alive world: day/night, campfires, wildlife (src/alive.js) ----------
+const alive = new Alive({ scene, sky, clouds, sea, terrain, river, sun, hemi, demW, ground, waterAt, quality, params, jungle });
+alive.toast = showToast; alive.sfx = sfx;
+alive.journalNote = (t) => { journalEl.textContent = t; journalEl.hidden = false; journalT = 3.2; };
+const journalEl = document.createElement('div'); journalEl.id = 'journalnote'; journalEl.hidden = true; document.body.appendChild(journalEl); let journalT = 0;
+alive.patchMaterials([charMesh, dog.mesh]);
+{ const rp = alive.respawnPoint(); if (rp && params.get('reset') !== '1') { player.spawn(rp.x, rp.z); dog.place(rp.x - 2, rp.z - 2); } }
+{ const el = document.createElement('div'); el.id = 'clock'; document.body.appendChild(el); alive.clockEl = el; el.hidden = !alive.cycle; alive.applyTime(); }
+
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
@@ -564,6 +575,7 @@ function step(dt, draw = true) {
   if (actionQueued) { actionQueued = false;
     if (hogs && hogs.riding) hogs.dismount();
     else if (hogs && hogs.context && !swings.near && !swings.active && !moves.active) hogAct();
+    else if (alive.context && !swings.near && !swings.active && !moves.active) alive.act();
     else if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
   const riding = !!(hogs && hogs.riding);
   if (jumpQueued) { jumpQueued = false; if (riding) { /* no jumping off a galloping hog */ } else if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
@@ -588,6 +600,8 @@ function step(dt, draw = true) {
   if (player.sprintSwim && (swimSplashT -= dt) <= 0) { swimSplashT = 0.18; const f = player.facing; spray.emit(player.pos.x + Math.sin(f) * 0.7, player.water.level + 0.05, player.pos.z + Math.cos(f) * 0.7, 7, { speed: 1.7, up: 3.6, life: 0.6, r: 0.45 }); }
   if (swings.site) dogSwingSite = swings.site; else if (!swings.active) dogSwingSite = null;
   roosters.update(dt, player.pos);
+  alive.update(dt, time, player, camera, { roosters, hogs });
+  if (journalT > 0) { journalT -= dt; if (journalT <= 0) journalEl.hidden = true; }
   if (barkT > 0) { barkT -= dt; const hp = dog.headWorld(tmpV).add(UP_BARK).project(camera); barkEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; barkEl.classList.toggle('show', barkT > 0 && hp.z < 1); } else if (barkEl.classList.contains('show')) barkEl.classList.remove('show');
   player.xpMult = combo.mult;
   combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
@@ -619,6 +633,7 @@ function step(dt, draw = true) {
   if (landmarks) landmarks.update(camera);
   if (rocks) rocks.update(dt, camera, time);
   // the jungle's triangle share pays for what is drawn on top of it: boulders (phone tier) and the landmark area you are in (both tiers)
+  if (jungle && alive.mesh) phoneCut = Math.max(phoneCut, Math.ceil((alive.tris || 0) / 500) * 500); // v0.13: the alive mesh's triangles come out of the jungle's share
   if (jungle && (rocks || landmarks || phoneCut)) jungle.setTriBudget(jungle.triBase - phoneCut - Math.ceil((((rocks && quality === 'low') ? rocks.drawnTris : 0) + (landmarks ? landmarks.drawnTris * (quality === 'low' ? 2 : 1) : 0)) / 500) * 500); // phone: a landmark area takes twice its own triangles out of the jungle (it shrinks the jungle's near shell too), so it stays net-neutral // phone tier: boulders come out of the jungle's triangle share
   clouds.userData.face(camera);
   sea.material.uniforms.uTime.value = time;
@@ -631,15 +646,15 @@ function step(dt, draw = true) {
   // soaring birds so the phone budget (31 calls, 97k triangles) holds everywhere, not just at the three test spots
   // (desktop high tier: the same trim keeps a margin under its 300k triangle ceiling)
   if (jungle) {
-    const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 6000 : 12000;
+    const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 6000 : 32000; // v0.13: desktop keeps more margin under 300k when the mid-valley landmarks are in view
     if (stats.triangles > hiT) phoneCut = Math.min(cap, phoneCut + Math.min(1500, stats.triangles - hiT + 500)); // capped: the jungle keeps at least its far shell
     else if (stats.triangles < loT && phoneCut > 0) phoneCut = Math.max(0, phoneCut - 250);
     if (quality === 'low') {
       // v0.12: one step at a time (soaring birds, then the wild boars, your own hog always shows, then the roosters, last the hiker's ink outline), and a step
       // only comes back when the calls it freed fit under 31 again, so the governor never flickers back over budget
       if (govMeasure) { govCost[govLevel] = Math.max(1, govMeasure - stats.calls); govMeasure = 0; }
-      else if (stats.calls > 31 && govLevel < (hogs ? 4 : 1)) { govMeasure = stats.calls; setGov(++govLevel); }
-      else if (govLevel > 0 && stats.calls + govCost[govLevel] <= 31) setGov(--govLevel); }
+      else if (stats.calls > 30 && govLevel < (hogs ? 7 : 1)) { govMeasure = stats.calls; setGov(++govLevel); }
+      else if (govLevel > 0 && stats.calls + govCost[govLevel] <= 30) setGov(--govLevel); }
   }
   updateHud(dt);
 }
@@ -720,6 +735,7 @@ function junglePick(pk) {
 
 // hooks for the automated tests and clip capture
 window.__game = {
+  alive,
   quality,
   get pos() { return { x: player.pos.x, y: player.pos.y, z: player.pos.z }; },
   get state() { return player.state; },

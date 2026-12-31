@@ -62,6 +62,7 @@ export function mountLoopUI(loop, o) {
       h += '<div class="it' + (u ? '' : ' lock') + '"><span>' + (s.i + 1) + '. ' + CP_NAMES[s.i] + ' → ' + CP_NAMES[s.i + 1] + '<small>' + (u ? (b ? 'best ' + fmtTime(b.time) + ' ' + '★'.repeat(b.stars) : 'par ' + fmtTime(s.par)) : '🔒 ' + lockReason(S, s.i)) + '</small></span>' + (u ? '<button type="button" data-go="' + s.i + '">Go</button>' : '') + '</div>'; }
     const d = loop.daily, m = MODS.find((q) => q.id === d.mod), dd = S.daily[d.date];
     h += '<div class="sec">Daily Nāpali Run · ' + d.date + '</div><div class="it"><span>' + CP_NAMES[d.stretch] + ' → ' + CP_NAMES[d.stretch + 1] + '<small>' + m.emoji + ' ' + m.name + (dd ? ' · done ' + fmtTime(dd.time) : '') + '</small></span><button type="button" data-daily="1">Start</button></div>';
+    if (o.journal) h += o.journal();
     h += '<div class="sec hk">🔒 Hanakoa: beyond the falls, coming later</div>';
     menu.innerHTML = h;
     $('campclose').onclick = () => ui.closeCamp();
