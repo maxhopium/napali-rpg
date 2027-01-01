@@ -498,6 +498,11 @@ export function buildJungle(o) {
   // fruiting guava and mountain apple trees near a point (tests + receipts)
   function fruitTrees(x, z, R) { const out = []; nearIn(L.tree, x, z, R, (k) => { const b = k * 20, d = L.tree.d, sp = d[b + 18]; if ((sp === KI.guava || sp === KI.mtnapple) && d[b + 14] > 0) out.push({ kind: sp === KI.guava ? 'guava' : 'apple', x: d[b], z: d[b + 2], r: Math.max(2.0, d[b + 6] * 0.5), dist: Math.hypot(d[b] - x, d[b + 2] - z) }); });
     return out.filter((q) => q.dist <= R).sort((a, b) => a.dist - b.dist); }
+  // v0.13.2: plants within R of (x, z), nearest first, for the deliberate Inspect action
+  function plantsNear(x, z, R) { const out = [];
+    for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18;
+      nearIn(ly, x, z, R, (k) => { const b = k * ly.stride, d = ly.d, dist = Math.hypot(d[b] - x, d[b + 2] - z); if (dist <= R) out.push({ key: KEYS[d[b + ki]], name: SPECIES[KEYS[d[b + ki]]].name, x: d[b], y: d[b + 1], z: d[b + 2], dist }); }); }
+    return out.sort((a, b) => a.dist - b.dist); }
   function tryPick(px, pz, t) {
     const out = [];
     const near = (ly, R, fn) => { const r = Math.ceil(R / BIN), bi = Math.floor(px / BIN), bj = Math.floor(pz / BIN);
@@ -507,7 +512,7 @@ export function buildJungle(o) {
     near(L.bits, 3, (k) => { const b = k * 12, d = L.bits.d; if (!d[b + 10] || d[b + 9] === 0) return;
       const r = d[b + 9] === 1 ? 1.4 : 1.1; if (Math.hypot(d[b] - px, d[b + 2] - pz) > r) return;
       d[b + 10] = 0; dirty = true;
-      if (d[b + 9] === 1) { d[b + 11] = t + 180; picked.javaplum++; out.push({ kind: 'javaplum', food: 6 }); } else { d[b + 11] = 1e12; picked.shells++; out.push({ kind: 'shell', food: 0 }); } });
+      if (d[b + 9] === 1) { d[b + 11] = t + 180; picked.javaplum++; out.push({ kind: 'javaplum', food: 6 }); } else { d[b + 11] = 1e12; picked.shells++; let sk = 'puka', sd = 1e9; for (const sh of shellList) { const q = Math.hypot(sh.x - d[b], sh.z - d[b + 2]); if (q < sd) { sd = q; sk = sh.kind; } } out.push({ kind: 'shell', food: 0, shell: sk }); } }); // v0.13.2: the shell's kind, for the journal
     // v0.12: walk under a fruiting guava or mountain apple (ʻōhiʻa ʻai) to pick one into your pouch; it fruits again in 150 s
     nearIn(L.tree, px, pz, 8, (k) => { const b = k * 20, d = L.tree.d, sp = d[b + 18]; if ((sp !== KI.guava && sp !== KI.mtnapple) || !(d[b + 14] > 0)) return;
       const kind = sp === KI.guava ? 'guava' : 'apple'; if (!fruitWant[kind] || Math.hypot(d[b] - px, d[b + 2] - pz) > Math.max(2.0, d[b + 6] * 0.5)) return;
@@ -576,5 +581,5 @@ export function buildJungle(o) {
   const lcAt = (x, z) => (LCD ? { code: LCD.code(x, z), group: LCD.group(x, z), ndvi: LCD.ndvi(x, z) } : null);
   // every placed plant as [x, z, speciesIndex] (receipts: top-down density map)
   const allPlants = () => { const out = []; for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18; for (let k = 0; k < ly.n; k++) { const b = k * ly.stride; out.push([Math.round(ly.d[b]), Math.round(ly.d[b + 2]), ly.d[b + ki]]); } } return out; };
-  return { brushHit, brushSpots, fruitTrees, fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  return { brushHit, brushSpots, fruitTrees, plantName: (k) => (SPECIES[k] ? SPECIES[k].name : k), plantsNear, birdPos: () => birds.map((B) => ({ kind: B.kind, x: B.x + Math.cos(B.a) * B.r, y: B.y + Math.sin(B.a * 0.7) * 3, z: B.z + Math.sin(B.a) * B.r })), fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

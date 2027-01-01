@@ -1141,7 +1141,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       const r = { day: cnt(12, (x) => x.sp === 'pueo'), dusk: cnt(18.8, (x) => x.sp === 'pueo'), night: cnt(22, (x) => x.sp === 'pueo'), seaDay: cnt(12, (x) => x.group === 'seabird'), seaNight: cnt(22, (x) => x.group === 'seabird') }; a.setHour(11); return r; });
     ok(T.day === 0 && T.dusk > 0 && T.night > 0 && T.seaDay > 0 && T.seaNight === 0, 'time of day: pueo out at dusk (' + T.dusk + ') and night (' + T.night + '), none at noon (' + T.day + '); seabirds by day (' + T.seaDay + '), none at night (' + T.seaNight + ')');
     const J = await page.evaluate(() => { const g = window.__game, a = g.alive; const before = a.seenCount; const f = a.agents.find((x) => x.group === 'forest');
-      g.teleport(f.hx, f.hz + 3); g.cam.yaw = Math.atan2(f.hx - g.pos.x, f.hz - g.pos.z); for (let i = 0; i < 90; i++) g.advance(1 / 30, 1, true);
+      g.teleport(f.hx, f.hz + 3); for (let i = 0; i < 90; i++) { const q = a.agents.find((x) => x.sp === f.sp && x.on) || f; g.cam.yaw = Math.atan2(q.x - g.pos.x, q.z - g.pos.z); g.cam.pitch = -0.45; g.advance(1 / 30, 1, true); } // v0.13.2: a sighting needs the animal centred on screen for ~1 s
       const seen = !!a.seen[f.sp]; g.loop.openCamp(); const html = document.getElementById('campmenu').innerHTML; g.loop.closeCamp();
       return { before, after: a.seenCount, seen, sp: f.sp, listed: html.includes('Animals seen'), ticked: html.includes('☑'), stored: localStorage.getItem('napali-rpg:alive') }; });
     ok(J.seen && J.after > J.before && J.listed && J.ticked && /seen/.test(J.stored || ''), 'fauna journal: seeing a ' + J.sp + ' ticks it off (' + J.before + ' → ' + J.after + '), the Camp menu lists Animals seen, and it is saved');
@@ -1249,6 +1249,82 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const ctlTop = Math.min(...['joy', 'jump', 'slide', 'sprint'].filter((k) => !T[k].hidden).map((k) => T[k].top));
     ok(T.toast.bottom <= ctlTop && T.note.bottom <= ctlTop, 'phone toasts sit above the touch controls: toast bottom ' + T.toast.bottom.toFixed(0) + ', journal note bottom ' + T.note.bottom.toFixed(0) + ', highest control top ' + ctlTop.toFixed(0));
     await ctx.close();
+  }
+
+  // ---------- v0.13.2 deliberate discovery hotfix ----------
+  console.log('Discovery hotfix v0.13.2 (390x844 low)');
+  {
+    const mk = async (pre, reset = true) => { const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      if (pre) await ctx.addInitScript(pre);
+      const page = await ctx.newPage(); const log = [];
+      page.on('console', (m) => { if (m.type() === 'error') log.push(m.text()); }); page.on('pageerror', (e) => log.push('pageerror: ' + e.message));
+      await page.goto(BASE + '?quality=low&terrain=dem' + (reset ? '&reset=1' : '') + '&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+      return { ctx, page, log }; };
+    const { ctx, page, log } = await mk();
+    // 1) 60 s of walking the trail with no picking: 0 journal toasts
+    const W = await page.evaluate(() => { const g = window.__game, a = g.alive, note = document.getElementById('journalnote'), d = g.dem;
+      const seen0 = Object.keys(a.seen).length, events = []; let seenBefore = Object.keys(a.seen); let wasHidden = note.hidden, last = '';
+      let si = 0, bd = 1e9; for (let i = 0; i < d.trailN; i++) { const p = d.trailPoint(i); const q = Math.hypot(p.x - g.pos.x, p.z - g.pos.z); if (q < bd) { bd = q; si = i; } }
+      let idx = si, dir = 1; const start = { ...g.pos };
+      for (let k = 0; k < 60 * 30; k++) {
+        let tp = d.trailPoint(idx), dd = Math.hypot(tp.x - g.pos.x, tp.z - g.pos.z);
+        while (dd < 1.5) { idx += dir; if (idx >= d.trailN - 1 || idx <= 0) dir = -dir; tp = d.trailPoint(idx); dd = Math.hypot(tp.x - g.pos.x, tp.z - g.pos.z); }
+        g.cam.yaw = Math.atan2(tp.x - g.pos.x, tp.z - g.pos.z); // looking naturally ahead along the trail
+        g.setVirtualInput({ f: 1, s: 0, sprint: false }); g.advance(1 / 30, 1, k % 15 === 0);
+        if (!note.hidden && (wasHidden || note.textContent !== last)) events.push({ text: note.textContent, seen: { ...a.seen }, before: seenBefore, near: (() => { const id = Object.keys(a.seen).find((q) => !seenBefore.includes(q)); const ds = a.agents.filter((x) => x.sp === id).map((x) => Math.hypot(x.x - g.pos.x, x.y - g.pos.y, x.z - g.pos.z)); if (id === 'junglefowl') for (const c of g.roosters.list) ds.push(Math.hypot(c.x - g.pos.x, c.z - g.pos.z)); const ag = a.agents.find((x) => x.sp === id); return { d: ds.length ? +Math.min(...ds).toFixed(1) : null, range: a.sightRange(id, id === 'junglefowl' ? 'rooster' : ag ? ag.group : '') }; })(), t: +(k / 30).toFixed(1) }); seenBefore = Object.keys(a.seen);
+        wasHidden = note.hidden; last = note.textContent;
+      }
+      g.setVirtualInput(null);
+      return { seen0, events, seen: { ...a.seen }, picked: g.jungle.stats().picked, walked: Math.hypot(g.pos.x - start.x, g.pos.z - start.z), calls: g.stats.calls, tris: g.stats.triangles }; });
+    const pk = W.picked;
+    // classify each toast by the journal entry it added: plants are 'plant:*', shells are the shell species, everything else is an animal sighting
+    const SHELLS = ['carelia', 'cowrie', 'cone', 'puka', 'conch', 'niihau', 'auger', 'drupe'];
+    const kindOf = (e) => { const k = Object.keys(e.seen).find((q) => !e.before.includes(q)) || ''; return k.startsWith('plant:') ? 'plant' : SHELLS.includes(k) ? 'shell' : 'animal:' + k; };
+    const kinds = W.events.map(kindOf);
+    const plantShellEv = kinds.filter((k) => k === 'plant' || k === 'shell'), animalEv = kinds.filter((k) => k.startsWith('animal'));
+    const inRange = W.events.every((e, i) => !kinds[i].startsWith('animal') || (e.near.d != null && e.near.d <= e.near.range + 1));
+    ok(plantShellEv.length === 0 && animalEv.length <= 1 && inRange && pk.mango + pk.javaplum + pk.shells + pk.guava + pk.apple === 0, 'discovery: 60 s of walking the trail looking ahead, no picking: ' + plantShellEv.length + ' plant/shell toasts, ' + animalEv.length + ' animal sighting toast(s), each within its sighting range: ' + inRange + ' (' + W.events.map((e) => e.t + ' s, nearest ' + e.near.d + ' m, range ' + e.near.range + ' m').join('; ') + '; ' + W.events.map((e) => e.text).join(' | ') + '; ' + W.walked.toFixed(0) + ' m from start, journal ' + JSON.stringify(W.seen) + ')');
+    ok(W.calls <= 31 && W.tris <= 97000, 'discovery: phone budget while walking at 390 low: ' + W.calls + ' draw calls, ' + W.tris + ' triangles');
+    // 2) picking a plant: exactly 1 toast
+    const P = await page.evaluate(() => { const g = window.__game, a = g.alive, note = document.getElementById('journalnote'), toast = document.getElementById('toast');
+      for (let k = 0; k < 150; k++) g.advance(1 / 30, 1, false); // let any earlier note fade
+      const plums = g.jungle.fallenPlums().sort((p, q) => Math.hypot(p.x - g.pos.x, p.z - g.pos.z) - Math.hypot(q.x - g.pos.x, q.z - g.pos.z)); const pl = plums[0];
+      const shown = []; let wn = note.hidden, wt = toast.hidden, ln = '', lt = '';
+      const track = () => { if (!note.hidden && (wn || note.textContent !== ln)) shown.push(note.textContent); if (!toast.hidden && (wt || toast.textContent !== lt)) shown.push(toast.textContent); wn = note.hidden; wt = toast.hidden; ln = note.textContent; lt = toast.textContent; };
+      for (let k = 0; k < 30 * 60; k++) { const dx = pl.x - g.pos.x, dz = pl.z - g.pos.z; if (g.jungle.stats().picked.javaplum > 0 && Math.hypot(dx, dz) < 0.8) break;
+        g.cam.yaw = Math.atan2(dx, dz); g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 1, false); track(); }
+      g.setVirtualInput(null); for (let k = 0; k < 15; k++) { g.advance(1 / 30, 1, false); track(); }
+      return { shown, picked: g.jungle.stats().picked.javaplum, seen: { ...a.seen } }; });
+    ok(P.picked >= 1 && P.shown.length === 1 && /New in the journal: java plum/.test(P.shown[0]) && P.seen['plant:javaplum'] === 1, 'discovery: picking a java plum gives exactly ' + P.shown.length + ' toast (' + P.shown.join(' | ') + ')');
+    // 3) approach a chicken and centre it for 1 s (v0.13.2: re-placed 4 m from the chicken whenever it flutters off, re-aimed every frame, up to 3 s)
+    const C = await page.evaluate(() => { const g = window.__game, a = g.alive;
+      const near = () => g.roosters.list.slice().sort((x, y) => Math.hypot(x.x - g.pos.x, x.z - g.pos.z) - Math.hypot(y.x - g.pos.x, y.z - g.pos.z))[0];
+      const place = (off) => { const c = near(); const dx = g.pos.x - c.x, dz = g.pos.z - c.z, d = Math.hypot(dx, dz) || 1; g.teleport(c.x + dx / d * 4, c.z + dz / d * 4); return off; };
+      place(); let c = near();
+      for (let k = 0; k < 60; k++) { c = near(); if (Math.hypot(c.x - g.pos.x, c.z - g.pos.z) > 5) place(); g.cam.yaw = Math.atan2(c.x - g.pos.x, c.z - g.pos.z) + 1.6; g.advance(1 / 30, 1, true); }
+      const away = !!a.seen.junglefowl; let tSeen = null, maxD = 0;
+      for (let k = 0; k < 90; k++) { c = near(); let dd = Math.hypot(c.x - g.pos.x, c.z - g.pos.z); if (dd > 5) { place(); c = near(); dd = Math.hypot(c.x - g.pos.x, c.z - g.pos.z); }
+        maxD = Math.max(maxD, dd); g.cam.yaw = Math.atan2(c.x - g.pos.x, c.z - g.pos.z); g.advance(1 / 30, 1, true); if (a.seen.junglefowl && tSeen == null) { tSeen = (k + 1) / 30; break; } }
+      return { away, tSeen, seen: !!a.seen.junglefowl, d: +Math.hypot(near().x - g.pos.x, near().z - g.pos.z).toFixed(1), maxD: +maxD.toFixed(1) }; });
+    ok(!C.away && C.seen && C.tSeen >= 0.95 && C.tSeen <= 3.0, 'discovery: a chicken ~4 m away is not discovered while looking away, and is discovered after centring it for ~1 s (seen at ' + (C.tSeen == null ? 'never' : C.tSeen.toFixed(2) + ' s') + ', ' + C.d + ' m away, max ' + C.maxD + ' m while centring)');
+    // 4) several near-simultaneous discoveries show one at a time
+    const Q = await page.evaluate(() => { const g = window.__game, a = g.alive, note = document.getElementById('journalnote');
+      for (let k = 0; k < 200; k++) g.advance(1 / 30, 1, false);
+      a.journalNote('📖 New in the journal: A'); a.journalNote('📖 New in the journal: B'); a.journalNote('📖 New in the journal: C');
+      const seq = []; let prev = null;
+      for (let k = 0; k < 30 * 12; k++) { g.advance(1 / 30, 1, false); const cur = note.hidden ? null : note.textContent; if (cur !== prev) seq.push({ t: +(k / 30).toFixed(2), text: cur }); prev = cur; }
+      return { seq, queued: a.journalQueue.length, notes: document.querySelectorAll('#journalnote').length }; });
+    const starts = Q.seq.filter((e) => e.text); const gaps = starts.slice(1).map((e, i) => +(e.t - starts[i].t).toFixed(2));
+    const order = starts.map((e) => e.text.slice(-1)).join('');
+    const noOverlap = Q.notes === 1; // a single #journalnote element, so notes can never stack
+    ok(order === 'ABC' && gaps.length === 2 && gaps.every((x) => x >= 2.5) && noOverlap && Q.queued === 0, 'discovery: three near-simultaneous discoveries show one at a time in order (' + order + '), starts ' + gaps.join(' s and ') + ' s apart, never stacked');
+    ok(log.length === 0, 'discovery hotfix: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
+    await ctx.close();
+    // 5) an existing save keeps its discovered entries
+    const S = await mk(() => { try { localStorage.setItem('napali-rpg:alive', JSON.stringify({ seen: { nene: 1, honu: 1, iwa: 1 }, sticks: 2, fires: [], respawn: null, hour: 10 })); } catch (e) {} }, false); // no reset=1: keep the existing save
+    const E = await S.page.evaluate(() => { const g = window.__game, a = g.alive; for (let k = 0; k < 300; k++) g.advance(1 / 30, 1, false); return { seen: { ...a.seen }, count: a.seenCount }; });
+    ok(E.seen.nene === 1 && E.seen.honu === 1 && E.seen.iwa === 1 && E.count >= 3, 'discovery: an existing save keeps its discovered entries (' + JSON.stringify(E.seen) + ')');
+    await S.ctx.close();
   }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');

@@ -390,10 +390,11 @@ function updatePrompt() {
   let on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
   if (!on && hogs) on = hogs.riding ? 'hop off' : hogs.context === 'feed' ? 'feed ' + (loop && loop.save.pouch.guava > 0 ? '🍈' : '🍎') : hogs.context === 'ride' ? 'ride' : '';
   if (!on && alive.context) on = alive.context === 'lit' ? 'rest by the fire' : alive.context === 'light' ? 'light a fire' : 'look at the fire ring';
+  if (!on && !swings.active && !moves.active && canInspect()) on = 'inspect'; // v0.13.2
   if (on === lastPrompt) return;
   lastPrompt = on;
   promptEl.classList.toggle('show', !!on); grabBtn.classList.toggle('show', !!on);
-  const LBL = { 'light a fire': 'Light', 'rest by the fire': 'Rest', 'look at the fire ring': 'Fire', grab: 'Grab', 'let go': 'Let go', ride: 'Ride', 'hop off': 'Hop off' };
+  const LBL = { 'light a fire': 'Light', 'rest by the fire': 'Rest', 'look at the fire ring': 'Fire', grab: 'Grab', 'let go': 'Let go', inspect: 'Inspect', ride: 'Ride', 'hop off': 'Hop off' };
   if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = LBL[on] || 'Feed'; grabBtn.classList.toggle('on', on === 'let go' || on === 'hop off'); }
 }
 const hint = document.getElementById('hint');
@@ -553,7 +554,11 @@ function hogJuice(dt) {
 // ---------- v0.13 alive world: day/night, campfires, wildlife (src/alive.js) ----------
 const alive = new Alive({ scene, sky, clouds, sea, terrain, river, sun, hemi, demW, ground, waterAt, quality, params, jungle });
 alive.toast = showToast; alive.sfx = sfx;
-alive.journalNote = (t) => { journalEl.textContent = t; journalEl.hidden = false; journalT = 3.2; };
+// v0.13.2: journal notes show one at a time, at least 2.5 s apart (start to start), and never stack
+const journalQ = []; let journalClock = 0, journalLast = -1e9;
+function showJournal(t) { journalEl.textContent = t; journalEl.hidden = false; journalT = 3.2; journalLast = journalClock; }
+alive.journalNote = (t) => { if (journalEl.hidden && !journalQ.length && journalClock - journalLast >= 2.5) showJournal(t); else journalQ.push(t); };
+alive.journalQueue = journalQ;
 const journalEl = document.createElement('div'); journalEl.id = 'journalnote'; journalEl.hidden = true; document.body.appendChild(journalEl); let journalT = 0;
 alive.patchMaterials([charMesh, dog.mesh]);
 { const rp = alive.respawnPoint(); if (rp && params.get('reset') !== '1') { player.spawn(rp.x, rp.z); dog.place(rp.x - 2, rp.z - 2); } }
@@ -576,6 +581,7 @@ function step(dt, draw = true) {
     if (hogs && hogs.riding) hogs.dismount();
     else if (hogs && hogs.context && !swings.near && !swings.active && !moves.active) hogAct();
     else if (alive.context && !swings.near && !swings.active && !moves.active) alive.act();
+    else if (!moves.active && !swings.mountedOrSwinging && !swings.near && inspectNow()) { /* v0.13.2: deliberate Inspect */ }
     else if (!moves.active) { if (swings.mountedOrSwinging) swings.release(!!inp.dive); else swings.action(); } }
   const riding = !!(hogs && hogs.riding);
   if (jumpQueued) { jumpQueued = false; if (riding) { /* no jumping off a galloping hog */ } else if (swings.mode === 'air') swings.dive(); else if (!swings.active) moves.jump(); }
@@ -601,7 +607,9 @@ function step(dt, draw = true) {
   if (swings.site) dogSwingSite = swings.site; else if (!swings.active) dogSwingSite = null;
   roosters.update(dt, player.pos);
   alive.update(dt, time, player, camera, { roosters, hogs });
+  journalClock += dt;
   if (journalT > 0) { journalT -= dt; if (journalT <= 0) journalEl.hidden = true; }
+  if (journalQ.length && journalEl.hidden && journalClock - journalLast >= 2.5) showJournal(journalQ.shift());
   if (barkT > 0) { barkT -= dt; const hp = dog.headWorld(tmpV).add(UP_BARK).project(camera); barkEl.style.transform = 'translate(' + ((hp.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-hp.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)'; barkEl.classList.toggle('show', barkT > 0 && hp.z < 1); } else if (barkEl.classList.contains('show')) barkEl.classList.remove('show');
   player.xpMult = combo.mult;
   combo.update(dt, { inMove: swings.active || moves.active, speed: player.speed });
@@ -725,12 +733,24 @@ function demHooks() {
 }
 
 // v0.8: ripe mangoes (walk under the tree) and fallen java plums are food; shells go to a tally
+// v0.13.2 deliberate discovery: Inspect when E / the context button has nothing else to do
+var inspectT = 0;
+function otherAction() { return (hogs && (hogs.riding || hogs.context)) || alive.context || swings.near || swings.mountedOrSwinging || swings.active || moves.active; }
+function canInspect() { if (otherAction()) return false; inspectT -= 1; if (inspectT > 0 && alive._inspAt && Math.hypot(player.pos.x - alive._inspAt.x, player.pos.z - alive._inspAt.z) < 0.3 && Math.abs(player.facing - alive._inspFace) < 0.05) return alive._inspCache;
+  inspectT = 6; alive._inspAt = { x: player.pos.x, z: player.pos.z }; alive._inspFace = player.facing; alive._inspCache = alive.inspectTarget(player, camera, { roosters, hogs }); return alive._inspCache; }
+function inspectNow() { if (!alive.inspectTarget(player, camera, { roosters, hogs })) return false; const r = alive.inspect(player, camera, { roosters, hogs }); inspectT = 0;
+  if (r && !r.isNew && alive.toast) alive.toast('🔍 ' + r.name + ' · already in your journal'); return true; }
+function discoverPick(pk) {
+  if (pk.kind === 'shell') { const k = pk.shell || 'puka'; return alive.discover(k === 'sunrise' ? 'puka' : k); }
+  const key = pk.kind === 'apple' ? 'mtnapple' : pk.kind; return alive.discoverPlant(key, jungle.plantName ? jungle.plantName(key) : key);
+}
 function junglePick(pk) {
+  const firstFind = discoverPick(pk); // v0.13.2: a first pick still gives its food/pouch, but shows only its one journal toast
   if (pk.pouch) { if (loop) loop.addPouch(pk.kind); const n = loop ? loop.save.pouch[pk.kind] : 1; player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food);
-    showToast((pk.kind === 'guava' ? '🍈 Guava' : '🍎 Mountain apple') + ' in your pouch (' + n + '/5)'); return; }
+    if (!firstFind) showToast((pk.kind === 'guava' ? '🍈 Guava' : '🍎 Mountain apple') + ' in your pouch (' + n + '/5)'); return; }
   if (pk.food) { player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food); if (player.stamina > 0) player.exhausted = false; }
   const p = jungle.stats().picked;
-  showToast(pk.kind === 'mango' ? 'Ripe mango! +' + pk.food + ' stamina' : pk.kind === 'javaplum' ? 'Java plum snack +' + pk.food + ' stamina' : 'Seashell! ' + p.shells + ' in your tally');
+  if (!firstFind) showToast(pk.kind === 'mango' ? 'Ripe mango! +' + pk.food + ' stamina' : pk.kind === 'javaplum' ? 'Java plum snack +' + pk.food + ' stamina' : 'Seashell! ' + p.shells + ' in your tally');
 }
 
 // hooks for the automated tests and clip capture

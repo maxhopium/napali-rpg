@@ -448,21 +448,87 @@ export class Alive {
     }
     if (this.protectNote && this.protectNote !== this.lastNote && this.toast) this.toast(this.protectNote);
     this.lastNote = this.protectNote;
-    this.checkSeen(player, camera, ctx);
+    this.checkSeen(dt, player, camera, ctx);
   }
-  checkSeen(player, camera, ctx) {
-    const P = player.pos, cp = camera.position; const f = this._fwd || (this._fwd = new THREE.Vector3()); camera.getWorldDirection(f);
-    let changed = false;
-    const mark = (id) => { if (!this.seen[id]) { this.seen[id] = 1; changed = true; const fa = FAUNA.find((q) => q.id === id); if (this.journalNote) this.journalNote('📖 New in the journal: ' + fa.name + ' (' + this.seenCount + '/' + FAUNA.length + ')'); } };
-    const inView = (x, y, z, maxD) => { const dx = x - cp.x, dy = y - cp.y, dz = z - cp.z, d = Math.hypot(dx, dy, dz); if (d > maxD) return false; return (dx * f.x + dy * f.y + dz * f.z) / (d || 1) > 0.55 || d < 6; };
-    for (const a of this.agents) { if (!a.on || this.seen[a.sp]) continue;
-      const far = a.group === 'shell' ? 3.0 : ['whale', 'dolphin', 'soar', 'seabird', 'nightbird', 'goat', 'shark', 'flyingfish'].includes(a.group) ? 900 : ['turtle', 'seal', 'reef'].includes(a.group) ? 220 : 45;
-      if (a.group === 'shell' ? Math.hypot(P.x - a.x, P.z - a.z) < 3 : inView(a.x, a.y, a.z, far)) mark(a.sp); }
-    if (ctx.roosters && this.active('day')) for (const c of ctx.roosters.list) if (Math.hypot(c.x - P.x, c.z - P.z) < 30) { mark('junglefowl'); break; }
-    if (ctx.hogs && ctx.hogs.boars) for (const b of ctx.hogs.boars) if (b.active !== false && Math.hypot(b.x - P.x, b.z - P.z) < 40) { mark('pig'); break; }
-    if (this.jungle && this.jungle.birdsOn && this.active('day')) { const bl = this.jungle.stats().birds || []; if (bl.includes('koae')) mark('koaekea'); if (bl.includes('iwa')) mark('iwa'); }
-    if (this.shellList) for (const sh of this.shellList) if (Math.hypot(P.x - sh.x, P.z - sh.z) < 3 && ['cowrie', 'cone', 'puka', 'conch'].includes(sh.kind)) mark(sh.kind);
-    if (changed) this.save();
+  // ---------- v0.13.2 deliberate discovery ----------
+  // No proximity discovery. Animals: an up-close sighting (within the species range, in view and roughly centred on screen
+  // for ~1 continuous second) or a deliberate Inspect. Shells: picked up. Plants: picked/gathered or Inspect at <= 2 m while facing.
+  sightRange(sp, group) {
+    if (sp === 'junglefowl') return 5;
+    if (group === 'shell') return 0;
+    if (['small', 'insect', 'moth', 'snail', 'shrimp', 'tidepool'].includes(group)) return 4;
+    if (['streamfish', 'climber', 'reef'].includes(group)) return 6;
+    if (['hog', 'goat', 'deer'].includes(group)) return 12;
+    if (['forest', 'ground', 'waterbird', 'shore', 'owl', 'bat'].includes(group)) return 18;
+    if (['seabird', 'soar', 'nightbird'].includes(group)) return 22;
+    if (group === 'turtle') return 10;
+    if (group === 'seal') return 15;
+    if (['dolphin', 'shark', 'flyingfish'].includes(group)) return 30;
+    if (group === 'whale') return 60;
+    return 6;
+  }
+  faunaName(id) { const f = FAUNA.find((q) => q.id === id); return f ? f.name : id; }
+  // returns true when this is a new journal entry
+  discover(id, name) {
+    if (this.seen[id]) return false;
+    this.seen[id] = 1; this.save();
+    const total = id.startsWith('plant:') ? '' : ' (' + this.seenCount + '/' + FAUNA.length + ')';
+    if (this.journalNote) this.journalNote('📖 New in the journal: ' + (name || this.faunaName(id)) + total);
+    return true;
+  }
+  discoverPlant(key, name) { return this.discover('plant:' + key, name || key); }
+  get plantCount() { return Object.keys(this.seen).filter((k) => k.startsWith('plant:')).length; }
+  // every animal that can be sighted, with its current position
+  sightTargets(ctx) {
+    const out = [];
+    for (const a of this.agents) if (a.on && a.group !== 'shell' && !this.seen[a.sp]) out.push({ sp: a.sp, group: a.group, x: a.x, y: a.y, z: a.z });
+    if (ctx.roosters && this.active('day') && !this.seen.junglefowl) for (const c of ctx.roosters.list) out.push({ sp: 'junglefowl', group: 'rooster', x: c.x, y: this.ground(c.x, c.z) + 0.3, z: c.z });
+    if (ctx.hogs && ctx.hogs.boars && !this.seen.pig) for (const b of ctx.hogs.boars) if (b.active !== false) out.push({ sp: 'pig', group: 'hog', x: b.x, y: (b.y || 0) + 0.4, z: b.z });
+    if (this.jungle && this.jungle.birdsOn && this.jungle.birdPos && this.active('day')) for (const B of this.jungle.birdPos()) { const sp = B.kind === 'koae' ? 'koaekea' : 'iwa'; if (!this.seen[sp]) out.push({ sp, group: 'soar', x: B.x, y: B.y, z: B.z }); }
+    return out;
+  }
+  centred(camera, t, range) {
+    const cp = camera.position, dx = t.x - cp.x, dy = t.y - cp.y, dz = t.z - cp.z;
+    if (Math.hypot(dx, dy, dz) > range + Math.hypot(cp.x - this._px, cp.z - this._pz)) return false; // cheap reject before projecting
+    camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    const v = this._pv || (this._pv = new THREE.Vector3()); v.set(t.x, t.y, t.z).project(camera);
+    if (v.z < -1 || v.z > 1) return false;
+    return Math.abs(v.x) <= 0.3 && Math.abs(v.y) <= 0.3; // within ~15% of the screen width/height from the centre
+  }
+  checkSeen(dt, player, camera, ctx) {
+    const P = player.pos; this._px = P.x; this._pz = P.z;
+    const dwell = this.dwell || (this.dwell = {}); const hit = {};
+    for (const t of this.sightTargets(ctx)) {
+      if (hit[t.sp]) continue;
+      const range = this.sightRange(t.sp, t.group);
+      if (Math.hypot(P.x - t.x, P.y - t.y, P.z - t.z) > range) continue;
+      if (this.centred(camera, t, range)) hit[t.sp] = true;
+    }
+    for (const sp in dwell) if (!hit[sp]) dwell[sp] = 0;
+    for (const sp in hit) { dwell[sp] = (dwell[sp] || 0) + dt; if (dwell[sp] >= 1.0) { this.discover(sp); dwell[sp] = 0; } }
+  }
+  // deliberate Inspect (E / the context button when nothing else applies): returns a short result or null
+  inspect(player, camera, ctx) {
+    const P = player.pos, fx = Math.sin(player.facing), fz = Math.cos(player.facing);
+    const facing = (x, z) => { const dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz); return d < 0.6 || (dx * fx + dz * fz) / d > 0.5; };
+    let best = null;
+    // animals: within their sighting range and in front of the hero
+    const tg = this.sightTargets(ctx); for (const a of this.agents) if (a.on && a.group === 'shell' && !this.seen[a.sp]) tg.push({ sp: a.sp, group: 'shell', x: a.x, y: a.y, z: a.z });
+    for (const t of tg) { const d = Math.hypot(P.x - t.x, P.y - t.y, P.z - t.z), range = t.group === 'shell' ? 2.5 : this.sightRange(t.sp, t.group);
+      if (d <= range && facing(t.x, t.z) && (!best || d < best.d)) best = { d, kind: 'fauna', id: t.sp }; }
+    // plants: <= 2 m and facing
+    if (this.jungle && this.jungle.plantsNear) for (const p of this.jungle.plantsNear(P.x, P.z, 2.0)) if (facing(p.x, p.z)) { if (!best || p.dist < best.d) best = { d: p.dist, kind: 'plant', id: p.key, name: p.name }; break; }
+    if (!best) return null;
+    if (best.kind === 'plant') { const isNew = this.discoverPlant(best.id, best.name); return { kind: 'plant', id: best.id, name: best.name, isNew }; }
+    const isNew = this.discover(best.id); return { kind: 'fauna', id: best.id, name: this.faunaName(best.id), isNew };
+  }
+  inspectTarget(player, camera, ctx) { // is there anything to inspect? (for the prompt / phone button)
+    const P = player.pos, fx = Math.sin(player.facing), fz = Math.cos(player.facing);
+    const facing = (x, z) => { const dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz); return d < 0.6 || (dx * fx + dz * fz) / d > 0.5; };
+    if (this.jungle && this.jungle.plantsNear) for (const p of this.jungle.plantsNear(P.x, P.z, 2.0)) if (facing(p.x, p.z)) return true;
+    const tg = this.sightTargets(ctx); for (const a of this.agents) if (a.on && a.group === 'shell' && !this.seen[a.sp]) tg.push({ sp: a.sp, group: 'shell', x: a.x, y: a.y, z: a.z });
+    for (const t of tg) { const d = Math.hypot(P.x - t.x, P.y - t.y, P.z - t.z), range = t.group === 'shell' ? 2.5 : this.sightRange(t.sp, t.group); if (d <= range && facing(t.x, t.z)) return true; }
+    return false;
   }
   get seenCount() { return FAUNA.filter((f) => this.seen[f.id]).length; }
   draw(camera, P) {
@@ -517,6 +583,9 @@ export class Alive {
     const n = this.seenCount;
     let h = '<div class="sec">Animals seen · ' + n + '/' + FAUNA.length + '</div><div class="fauna">';
     for (const f of FAUNA) { const s = !!this.seen[f.id]; h += '<div class="fa' + (s ? ' seen' : '') + '">' + (s ? '☑ ' : '☐ ') + (s ? f.name : '???') + (PROTECTED.has(f.id) ? ' <small>protected · give space</small>' : '') + '</div>'; }
-    return h + '</div>';
+    h += '</div>';
+    const pl = Object.keys(this.seen).filter((k) => k.startsWith('plant:'));
+    if (pl.length) h += '<div class="sec">Plants · ' + pl.length + '</div><div class="fauna">' + pl.map((k) => '<div class="fa seen">☑ ' + (this.jungle && this.jungle.plantName ? this.jungle.plantName(k.slice(6)) : k.slice(6)) + '</div>').join('') + '</div>';
+    return h;
   }
 }
