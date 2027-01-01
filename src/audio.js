@@ -19,9 +19,21 @@ export function unlockAudio() {
 export function setMuted(m) {
   muted = !!m;
   try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch (e) { /* ignore */ }
-  if (master) master.gain.setTargetAtTime(muted ? 0 : 0.55, ctx.currentTime, 0.02);
+  applyGain();
 }
 export function toggleMute() { setMuted(!muted); return muted; }
+// v0.15: volume (0..1) and hooks for the environmental soundscape (src/soundscape.js)
+const VKEY = 'napali-rpg:volume';
+let volume = 0.8;
+try { const v = parseFloat(localStorage.getItem(VKEY)); if (isFinite(v)) volume = Math.max(0, Math.min(1, v)); } catch (e) { /* blocked */ }
+function applyGain() { if (master) master.gain.setTargetAtTime(muted ? 0 : 0.55 * volume, ctx.currentTime, 0.02); }
+export function setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); try { localStorage.setItem(VKEY, String(volume)); } catch (e) { /* ignore */ } applyGain(); return volume; }
+export function getVolume() { return volume; }
+export function audioNodes() { return ctx ? { ctx, master, noise } : null; }
+const unlockHooks = [];
+export function onAudioUnlock(fn) { if (ctx) fn(audioNodes()); else unlockHooks.push(fn); }
+const _unlock = unlockAudio;
+unlockAudio = function () { const had = !!ctx; _unlock(); if (!had && ctx) { applyGain(); for (const fn of unlockHooks.splice(0)) { try { fn(audioNodes()); } catch (e) { console.warn('audio hook', e); } } } };
 
 function env(g, t, a, peak, dec) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
 function noiseSrc() { const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; return s; }

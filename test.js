@@ -873,7 +873,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const C1 = await page.evaluate(() => { const L = window.__game.loop; L.grant({ amulet: 20, shell: 4 }); const a = L.save.items.amulet; const ok1 = L.buy('camp'); const a2 = L.save.items.amulet; const ok2 = L.buy('slippers');
       return { a, a2, a3: L.save.items.amulet, ok1, ok2, camp: L.camp.level, campTris: L.camp.tris, stored: JSON.parse(L.stored) }; });
     await page.evaluate(() => { const k = 'napali-rpg:loop', s = JSON.parse(localStorage.getItem(k)); s.v = 1; s.best[2] = { time: 8.4, combo: 0, stars: 3 }; s.daily['2026-12-29'] = { time: 5.5, stars: 2, goal: true }; localStorage.setItem(k, JSON.stringify(s)); });
-    await page.goto(page.url().replace('reset=1', 'reset=0')); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    await page.goto(page.url().replace('reset=1', 'reset=0&intro=0')); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     await page.evaluate(() => {
       const g = window.__game, d = g.dem;
       // trail walker: steers along the trail like a player; sprint 'auto' sprints while stamina > 40; hops if it stalls
@@ -1160,7 +1160,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       return { noSticks, sticks, prompt, fires: a.fires.slice(), respawn: a.respawn, stam }; });
     ok(F.noSticks === 0 && F.sticks >= 1 && F.fires.length === 1 && /fire/i.test(F.prompt), 'campfire: E without sticks lights nothing, walking over a stick gathers it (' + F.sticks + '), E at the ring lights it (prompt "' + F.prompt + '")');
     ok(F.stam > 30 && F.respawn === 0, 'campfire: standing by the fire restores stamina (20 → ' + F.stam.toFixed(0) + ' in 2 s) and saves it as the respawn spot');
-    await page.goto(BASE + '?quality=high&terrain=dem&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    await page.goto(BASE + '?quality=high&terrain=dem&manual=1&intro=0'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
     const R = await page.evaluate(() => { const g = window.__game, a = g.alive; g.advance(1 / 30, 3, true); return { fires: a.fires.slice(), d: Math.hypot(g.pos.x - a.sites[0].x, g.pos.z - a.sites[0].z) }; });
     ok(R.fires.length === 1 && R.d < 4, 'campfire: after a reload the fire is still lit and you respawn beside it (' + R.d.toFixed(1) + ' m away)');
     ok(log.length === 0, 'campfire: 0 console errors' + (log.length ? ' -> ' + log.join(' | ') : ''));
@@ -1258,7 +1258,7 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
       if (pre) await ctx.addInitScript(pre);
       const page = await ctx.newPage(); const log = [];
       page.on('console', (m) => { if (m.type() === 'error') log.push(m.text()); }); page.on('pageerror', (e) => log.push('pageerror: ' + e.message));
-      await page.goto(BASE + '?quality=low&terrain=dem' + (reset ? '&reset=1' : '') + '&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+      await page.goto(BASE + '?quality=low&terrain=dem' + (reset ? '&reset=1' : '&intro=0') + '&manual=1'); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
       return { ctx, page, log }; };
     const { ctx, page, log } = await mk();
     // 1) 60 s of walking the trail with no picking: 0 journal toasts
@@ -1325,6 +1325,142 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     const E = await S.page.evaluate(() => { const g = window.__game, a = g.alive; for (let k = 0; k < 300; k++) g.advance(1 / 30, 1, false); return { seen: { ...a.seen }, count: a.seenCount }; });
     ok(E.seen.nene === 1 && E.seen.honu === 1 && E.seen.iwa === 1 && E.count >= 3, 'discovery: an existing save keeps its discovered entries (' + JSON.stringify(E.seen) + ')');
     await S.ctx.close();
+  }
+
+  console.log('v0.15 castaway onboarding + environmental sound');
+  {
+    const errs = [];
+    const mk = async (w, h, q, mobile = false, pre = null) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, hasTouch: mobile, isMobile: mobile });
+      if (pre) await ctx.addInitScript(pre);
+      const page = await ctx.newPage(); const log = [];
+      page.on('console', (m) => { if (m.type() === 'error') log.push(m.text()); }); page.on('pageerror', (e) => log.push('pageerror: ' + e.message));
+      await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+      return { ctx, page, log };
+    };
+    const tapSel = async (page, sel, mobile) => { if (mobile) await page.tap(sel); else await page.click(sel); };
+    // 1) New Game plays the intro
+    const A = await mk(390, 844, '?quality=low&terrain=dem&manual=1', true);
+    const T0 = await A.page.evaluate(() => { const o = window.__game.onboard.state(); return { title: o.titleShown, mode: o.mode, start: !document.getElementById('btn-start').hidden, cont: !document.getElementById('btn-continue').hidden }; });
+    ok(T0.title && T0.mode === 'title' && T0.start && !T0.cont, 'v0.15 title: a fresh player sees the title screen with Start (' + JSON.stringify(T0) + ')');
+    const bud = [];
+    await A.page.waitForTimeout(2500);
+    bud.push(await A.page.evaluate(() => ({ where: 'title', calls: window.__game.stats.calls, tris: window.__game.stats.triangles })));
+    await A.page.evaluate(() => { for (let i = 0; i < 90; i++) window.__game.advance(1 / 30, 1, true); });
+    bud.length = 0;
+    bud.push(await A.page.evaluate(() => ({ where: 'title', calls: window.__game.stats.calls, tris: window.__game.stats.triangles })));
+    await tapSel(A.page, '#btn-start', true);
+    const modes = [];
+    for (let k = 0; k < 6; k++) { await A.page.evaluate(() => { for (let i = 0; i < 36; i++) window.__game.advance(1 / 30, 1, true); }); const s = await A.page.evaluate(() => ({ mode: window.__game.onboard.state().mode, hour: window.__game.alive.hour, calls: window.__game.stats.calls, tris: window.__game.stats.triangles, story: !document.getElementById('story').hidden })); modes.push(s); if (k === 1 || k === 3) bud.push({ where: 'intro', calls: s.calls, tris: s.tris }); }
+    ok(modes.some((m) => m.mode === 'intro') && modes[0].hour < 7.5, 'v0.15 intro: Start plays the castaway opening at dawn (modes ' + modes.map((m) => m.mode).join(',') + ', hour ' + modes[0].hour.toFixed(1) + ')');
+    await A.page.evaluate(() => { for (let k = 0; k < 900 && window.__game.onboard.state().mode !== 'play'; k++) window.__game.advance(1 / 30, 1, true); for (let i = 0; i < 90; i++) window.__game.advance(1 / 30, 1, true); });
+    const P1 = await A.page.evaluate(() => { const o = window.__game.onboard.state(); return { mode: o.mode, obj: o.objective, hint: o.hint, introDone: o.introDone, calls: window.__game.stats.calls, tris: window.__game.stats.triangles, pos: window.__game.pos, wake: o.spots.wake }; });
+    bud.push({ where: 'beach after opening', calls: P1.calls, tris: P1.tris });
+    ok(P1.mode === 'play' && P1.introDone && /Follow your dog/.test(P1.obj || '') && Math.hypot(P1.pos.x - P1.wake.x, P1.pos.z - P1.wake.z) < 1, 'v0.15 intro ends on the beach with the first objective "' + P1.obj + '"');
+    ok(!!P1.hint && /walk/.test(P1.hint), 'v0.15 hints: the move hint shows when movement is needed ("' + P1.hint + '")');
+    ok(bud.every((b) => b.calls <= 31 && b.tris <= 97000), 'v0.15 phone budget in the opening: ' + bud.map((b) => b.where + ' ' + b.calls + '/' + Math.round(b.tris)).join(', ') + ' (≤31 calls, ≤97k tris)');
+    // hints fade after use
+    const H = await A.page.evaluate(() => { const g = window.__game, o = g.onboard; g.setVirtualInput({ f: 1, s: 0 }); for (let k = 0; k < 90; k++) g.advance(1 / 30, 1, k % 15 === 0); g.setVirtualInput(null); return o.state(); });
+    await A.page.waitForTimeout(800);
+    const H2 = await A.page.evaluate(() => ({ hidden: document.getElementById('chint').hidden, hints: window.__game.onboard.state().hints }));
+    ok(H.hints.move === 1 && H2.hidden, 'v0.15 hints: the move hint fades after the player walks (hints ' + JSON.stringify(H.hints) + ', hidden ' + H2.hidden + ')');
+    // surf safety
+    const SURF = await A.page.evaluate(() => { const g = window.__game, o = g.onboard, w = o.state().spots.wake; const sd = g.alive.seaDir;
+      let sx = w.x, sz = w.z; for (let d = 1; d < 120; d++) { if (g.water(w.x + sd.x * d, w.z + sd.z * d).kind === 'sea') { sx = w.x + sd.x * (d + 2); sz = w.z + sd.z * (d + 2); break; } }
+      g.teleport(sx, sz); for (let k = 0; k < 10; k++) g.advance(1 / 30, 1, false);
+      const s = o.state(); return { pushes: s.surfPushes, obj: s.objective, kind: g.water(g.pos.x, g.pos.z).kind, stam: g.stamina }; });
+    ok(SURF.pushes >= 1 && SURF.kind !== 'sea' && /Rip currents/.test(SURF.obj || ''), 'v0.15 safety: walking into the winter surf pushes you back to the sand and warns about rip currents (' + SURF.pushes + ' push, "' + SURF.obj + '")');
+    // objective chain in order
+    const C = await A.page.evaluate(() => {
+      const g = window.__game, o = g.onboard, S = o.state().spots, seq = [];
+      const note = () => { const s = o.state().step; if (seq[seq.length - 1] !== s) seq.push(s); };
+      const walkTo = (x, z, maxS = 150) => { let last = null, stuck = 0; for (let k = 0; k < maxS * 30; k++) { const P = g.pos; const dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz); if (d < 1.2) break;
+          if (k % 30 === 0) { if (last && Math.hypot(P.x - last.x, P.z - last.z) < 0.3) { stuck++; if (stuck >= 2) { g.teleport(x, z); break; } } else stuck = 0; last = { x: P.x, z: P.z }; }
+          g.cam.yaw = Math.atan2(dx, dz); g.setVirtualInput({ f: 1, s: 0 }); g.advance(1 / 30, 1, false); note(); } g.setVirtualInput(null); note(); };
+      const press = () => { g.press('grab'); for (let k = 0; k < 4; k++) g.advance(1 / 30, 1, false); note(); };
+      seq.push(o.state().step);
+      walkTo(S.lead.x, S.lead.z);
+      for (const q of S.drift) { if (o.state().step > 1) break; walkTo(q.x, q.z); }
+      if (S.naupaka) { const n = S.naupaka; walkTo(n.x + 1.0, n.z + 0.5); g.facing = Math.atan2(n.x - g.pos.x, n.z - g.pos.z); press(); }
+      walkTo(S.pot.x, S.pot.z); press(); const potOnly = o.state().step;
+      walkTo(S.pack.x, S.pack.z); press();
+      for (const q of S.drift) if (g.alive.sticks === 0) walkTo(q.x, q.z);
+      walkTo(S.fire.x + 1.5, S.fire.z + 1); if (Math.hypot(g.pos.x - S.fire.x, g.pos.z - S.fire.z) > 4) g.teleport(S.fire.x + 1.5, S.fire.z + 1); press();
+      walkTo(S.stream.x, S.stream.z); press();
+      g.teleport(S.fire.x + 1.5, S.fire.z + 1); for (let k = 0; k < 3; k++) g.advance(1 / 30, 1, false); press(); for (let k = 0; k < 120; k++) g.advance(1 / 30, 1, false);
+      const boiled = o.state().inv.boiled; press();
+      walkTo(S.smoke.x, S.smoke.z, 400);
+      for (let k = 0; k < 5; k++) g.advance(1 / 30, 1, false); note();
+      return { seq, potOnly, boiled, end: o.state() };
+    });
+    const mono = C.seq.every((s, i) => i === 0 || s >= C.seq[i - 1]);
+    ok(mono && C.seq[0] === 0 && C.end.step === 7 && C.end.done && C.potOnly === 3 && [1, 2, 3, 4, 5, 6, 7].every((s) => C.seq.includes(s)), 'v0.15 objectives: the chain advances in order (' + C.seq.join('→') + '), and the pot alone does not finish the supplies step (step ' + C.potOnly + ')');
+    ok(C.boiled && C.end.inv.drunk && C.end.thirst > 0.8, 'v0.15 water: boiling makes safe water, drinking it refills thirst (thirst ' + C.end.thirst + ')');
+    // raw water -> queasy; thirst/hunger drain slowly and never kill
+    const Q = await A.page.evaluate(() => { const g = window.__game, o = g.onboard, S = o.state().spots;
+      g.teleport(S.stream.x, S.stream.z); for (let k = 0; k < 3; k++) g.advance(1 / 30, 1, false); const ctx = o.context();
+      if (ctx === 'raw') o.act('raw'); for (let k = 0; k < 5; k++) g.advance(1 / 30, 1, false); const s1 = o.state();
+      const t0 = o.thirst, h0 = o.hunger; for (let k = 0; k < 60 * 30; k++) g.advance(1 / 30, 1, false); const t1 = o.thirst, h1 = o.hunger;
+      // a whole day and more
+      for (let k = 0; k < 30 * 900; k++) g.advance(1 / 30, 1, false);
+      const end = o.state(); return { ctx, q: s1.queasy, cap: s1.stamCapMul, drop60t: t0 - t1, drop60h: h0 - h1, thirst: end.thirst, hunger: end.hunger, stam: g.stamina, regen: end.regenMul }; });
+    ok(Q.ctx === 'raw' && Q.q && Q.cap < 1, 'v0.15 water: drinking raw stream water gives the mild queasy debuff (context ' + Q.ctx + ', max stamina ×' + Q.cap + ')');
+    ok(Q.drop60t > 0.03 && Q.drop60t < 0.12 && Q.drop60h > 0.03 && Q.drop60h < 0.12 && Q.thirst === 0 && Q.hunger === 0 && Q.stam > 0 && Q.regen < 1, 'v0.15 thirst/hunger: slow drain (60 s: thirst -' + Q.drop60t.toFixed(3) + ', hunger -' + Q.drop60h.toFixed(3) + '), empty after ~a day, never fatal (stamina ' + Q.stam.toFixed(0) + ', regen ×' + Q.regen.toFixed(2) + ')');
+    // sound toggle
+    const SO = await A.page.evaluate(() => ({ ready: window.__game.soundscape.state().ready, muted0: window.__game.soundscape.state().muted }));
+    await tapSel(A.page, '#mute', true); await A.page.waitForTimeout(200);
+    const SO1 = await A.page.evaluate(() => ({ muted: window.__game.soundscape.state().muted, stored: localStorage.getItem('napali-rpg:mute'), off: document.getElementById('mute').classList.contains('off') }));
+    await tapSel(A.page, '#mute', true); await A.page.waitForTimeout(200);
+    const SO2 = await A.page.evaluate(() => ({ muted: window.__game.soundscape.state().muted }));
+    const SS = await A.page.evaluate(() => window.__game.soundscape.state());
+    ok(SO.ready && !SO.muted0 && SO1.muted && SO1.stored === '1' && SO1.off && !SO2.muted, 'v0.15 sound: the Start tap starts the soundscape, and the sound button mutes and unmutes it (' + JSON.stringify([SO, SO1, SO2]) + ')');
+    ok(SS.bytes === 0 && SS.levels.surf !== undefined, 'v0.15 sound: procedural beds are running, audio payload ' + SS.bytes + ' bytes (levels ' + JSON.stringify(SS.levels) + ')');
+    // save progress for Continue
+    await A.page.evaluate(() => { const g = window.__game; g.teleport(1700, 520); for (let k = 0; k < 5; k++) g.advance(1 / 30, 1, false); g.save2(); });
+    const savedA = await A.page.evaluate(() => JSON.parse(window.__game.save2Stored));
+    ok(A.log.length === 0, 'v0.15 onboarding (phone): 0 console errors' + (A.log.length ? ' -> ' + A.log.join(' | ') : ''));
+    // 2) Continue skips the intro and restores state
+    const B = await mk(390, 844, '?quality=low&terrain=dem&manual=1', true, null);
+    // same context? new context has empty storage; copy storage instead
+    await B.ctx.close();
+    const Bctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await Bctx.addInitScript((s) => { try { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('napali-rpg:save2', s); sessionStorage.setItem('seeded', '1'); } } catch (e) {} }, JSON.stringify(savedA));
+    const Bp = await Bctx.newPage(); const Blog = []; Bp.on('pageerror', (e) => Blog.push(e.message)); Bp.on('console', (m) => { if (m.type() === 'error') Blog.push(m.text()); });
+    await Bp.goto(BASE + '?quality=low&terrain=dem&manual=1'); await Bp.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 90000 });
+    const BT = await Bp.evaluate(() => ({ title: window.__game.onboard.state().titleShown, cont: !document.getElementById('btn-continue').hidden, neu: !document.getElementById('btn-new').hidden, start: !document.getElementById('btn-start').hidden }));
+    await Bp.tap('#btn-continue'); await Bp.waitForTimeout(500);
+    for (let k = 0; k < 10; k++) await Bp.evaluate(() => window.__game.advance(1 / 30, 1, false));
+    const BC = await Bp.evaluate(() => { const o = window.__game.onboard.state(); return { mode: o.mode, step: o.step, done: o.done, inv: o.inv, pos: window.__game.pos }; });
+    const zp = savedA.zones.hanakapiai.pos; const gx = zp.e - 436700, gz = 2456500 - zp.n;
+    ok(BT.title && BT.cont && BT.neu && !BT.start, 'v0.15 title: a returning player sees Continue and New Game (' + JSON.stringify(BT) + ')');
+    ok(BC.mode === 'play' && BC.step === savedA.global.onboard.step && BC.step === savedA.global.onboard.step && BC.inv.pot && Math.hypot(BC.pos.x - gx, BC.pos.z - gz) < 2, 'v0.15 Continue skips the intro and restores the saved state (mode ' + BC.mode + ', step ' + BC.step + ', position ' + Math.hypot(BC.pos.x - gx, BC.pos.z - gz).toFixed(1) + ' m from the saved spot)');
+    ok(Blog.length === 0, 'v0.15 Continue: 0 console errors' + (Blog.length ? ' -> ' + Blog.join(' | ') : ''));
+    await Bctx.close();
+    await A.ctx.close();
+    // 3) v1 saves migrate without losing anything
+    const M = await mk(1280, 800, '?quality=high&terrain=dem&manual=1', false, () => { try {
+      localStorage.setItem('napali-rpg:v1:1337', JSON.stringify({ skills: { Hiking: { lv: 3, xp: 40 }, Climbing: { lv: 2, xp: 10 }, Swimming: { lv: 2, xp: 5 } }, markers: ['cairn0', 'cairn1'] }));
+      localStorage.setItem('napali-rpg:loop', JSON.stringify({ v: 2, items: { amulet: 17, stone: 3, kukui: 2, shell: 1 }, camp: 1, gear: { slippers: true }, best: { 0: { time: 300, combo: 3, stars: 3 } }, daily: {}, runs: 4, hogBest: { 0: { time: 240, combo: 2 } }, pouch: { guava: 2, apple: 1 } }));
+      localStorage.setItem('napali-rpg:alive', JSON.stringify({ seen: { nene: 1, honu: 1, 'plant:naupaka': 1 }, sticks: 2, fires: [0], respawn: 0, hour: 9 }));
+    } catch (e) {} });
+    const MR = await M.page.evaluate(() => { const g = window.__game; g.save2(); return { s: JSON.parse(g.save2Stored), loaded: g.saveLoaded, title: g.onboard.state().titleShown, skills: g.skills, amu: g.loop.save.items.amulet, seen: g.alive.seen, fires: g.alive.fires, markers: g.markers.filter((m) => m.done).map((m) => m.id), legacyLoop: !!localStorage.getItem('napali-rpg:loop'), legacyAlive: !!localStorage.getItem('napali-rpg:alive') }; });
+    const ms = MR.s, mz = ms.zones.hanakapiai;
+    const migOk = ms.v === 2 && ms.zone === 'hanakapiai' && MR.loaded.migrated && ms.global.amulets === 17 && ms.global.inventory.items.stone === 3 && ms.global.progress.best['0'] && ms.global.progress.best['0'].time === 300
+      && ms.global.progress.hogBest['0'] && ms.global.progress.hogBest['0'].time === 240 && ms.global.inventory.gear.slippers && ms.global.journal.seen.nene === 1 && ms.global.journal.seen.honu === 1 && ms.global.journal.seen['plant:naupaka'] === 1
+      && mz.fires.includes(0) && mz.respawn === 0 && MR.markers.includes('cairn0') && MR.markers.includes('cairn1') && MR.legacyLoop && MR.legacyAlive && ms.global.player.skills && ms.global.player.skills.Hiking.lv === 3;
+    ok(migOk, 'v0.15 save: a v1 save migrates to v2 without losing skills, markers, amulets (17), bests, hog bests, gear, journal or fires, and the old keys stay in place');
+    ok(MR.title, 'v0.15 title: a migrated older player gets the Continue choice');
+    ok(M.log.length === 0, 'v0.15 migration: 0 console errors' + (M.log.length ? ' -> ' + M.log.join(' | ') : ''));
+    await M.ctx.close();
+    // 4) desktop opening shot budget
+    const Dd = await mk(1280, 800, '?quality=high&terrain=dem', false);
+    await Dd.page.waitForTimeout(2000);
+    const dbud = [await Dd.page.evaluate(() => ({ where: 'title', calls: window.__game.stats.calls, tris: window.__game.stats.triangles }))];
+    await Dd.page.click('#btn-start');
+    for (let k = 0; k < 5; k++) { await Dd.page.waitForTimeout(1500); dbud.push(await Dd.page.evaluate(() => ({ where: window.__game.onboard.state().mode, calls: window.__game.stats.calls, tris: window.__game.stats.triangles }))); }
+    ok(dbud.every((b) => b.tris < 300000), 'v0.15 desktop budget in the opening: ' + dbud.map((b) => b.where + ' ' + b.calls + '/' + Math.round(b.tris)).join(', ') + ' (<300k tris)');
+    ok(Dd.log.length === 0, 'v0.15 desktop opening: 0 console errors' + (Dd.log.length ? ' -> ' + Dd.log.join(' | ') : ''));
+    await Dd.ctx.close();
   }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');

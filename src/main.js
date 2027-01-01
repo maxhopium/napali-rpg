@@ -19,6 +19,12 @@ import { unlockAudio, sfx, scrapeLevel, toggleMute, sfxState } from './audio.js'
 import { Hogs, TAME_CAMP, RIDE_V, CHARGE_V, HOG_MAX_V, NOISE } from './hog.js';
 import { Alive, ALIVE_KEY } from './alive.js';
 import { SNEAK, SPRINT_SWIM, SWIM, SPRINT } from './player.js';
+import { loadSave2, writeSave2, zoneState, SAVE2_KEY } from './save.js';
+import { zoneById, START_ZONE } from './zones.js';
+import { utmToGame, islandPos } from './island.js';
+import { Onboard } from './onboard.js';
+import { Soundscape } from './soundscape.js';
+import { getVolume, audioNodes } from './audio.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -28,7 +34,10 @@ const quality = params.get('quality') === 'high' ? 'high' : params.get('quality'
 const manual = params.get('manual') === '1';
 const seed = parseInt(params.get('seed') || '1337', 10) || 1337;
 const SAVE_KEY = 'napali-rpg:v1:' + seed;
-if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('napali-rpg:loop'); localStorage.removeItem(ALIVE_KEY); } catch (e) { /* storage blocked */ } }
+if (params.get('reset') === '1') { try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem('napali-rpg:loop'); localStorage.removeItem(ALIVE_KEY); localStorage.removeItem(SAVE2_KEY); } catch (e) { /* storage blocked */ } }
+// v0.15 save v2 (global + per-zone), migrating any older save
+const loaded2 = loadSave2(seed);
+const SAVE2 = loaded2.save;
 
 // ---------- renderer ----------
 const canvas = document.getElementById('c');
@@ -389,12 +398,14 @@ function updateJumpLabel() {
 function updatePrompt() {
   let on = swings.mountedOrSwinging ? 'let go' : swings.near ? 'grab' : '';
   if (!on && hogs) on = hogs.riding ? 'hop off' : hogs.context === 'feed' ? 'feed ' + (loop && loop.save.pouch.guava > 0 ? '🍈' : '🍎') : hogs.context === 'ride' ? 'ride' : '';
+  const oc = !on && onboard ? onboard.context() : null;
+  if (oc) on = oc;
   if (!on && alive.context) on = alive.context === 'lit' ? 'rest by the fire' : alive.context === 'light' ? 'light a fire' : 'look at the fire ring';
   if (!on && !swings.active && !moves.active && canInspect()) on = 'inspect'; // v0.13.2
   if (on === lastPrompt) return;
   lastPrompt = on;
   promptEl.classList.toggle('show', !!on); grabBtn.classList.toggle('show', !!on);
-  const LBL = { 'light a fire': 'Light', 'rest by the fire': 'Rest', 'look at the fire ring': 'Fire', grab: 'Grab', 'let go': 'Let go', inspect: 'Inspect', ride: 'Ride', 'hop off': 'Hop off' };
+  const LBL = { 'light a fire': 'Light', 'rest by the fire': 'Rest', 'look at the fire ring': 'Fire', grab: 'Grab', 'let go': 'Let go', inspect: 'Inspect', ride: 'Ride', pot: 'Take', lighter: 'Open', fill: 'Fill', boil: 'Boil', drink: 'Drink', raw: 'Drink', 'hop off': 'Hop off' };
   if (on) { promptEl.lastChild.textContent = ' to ' + on; grabBtn.textContent = LBL[on] || 'Feed'; grabBtn.classList.toggle('on', on === 'let go' || on === 'hop off'); }
 }
 const hint = document.getElementById('hint');
@@ -554,6 +565,8 @@ function hogJuice(dt) {
 // ---------- v0.13 alive world: day/night, campfires, wildlife (src/alive.js) ----------
 const alive = new Alive({ scene, sky, clouds, sea, terrain, river, sun, hemi, demW, ground, waterAt, quality, params, jungle });
 alive.toast = showToast; alive.sfx = sfx;
+let onboard = null;
+const soundscape = new Soundscape();
 // v0.13.2: journal notes show one at a time, at least 2.5 s apart (start to start), and never stack
 const journalQ = []; let journalClock = 0, journalLast = -1e9;
 function showJournal(t) { journalEl.textContent = t; journalEl.hidden = false; journalT = 3.2; journalLast = journalClock; }
@@ -562,6 +575,35 @@ alive.journalQueue = journalQ;
 const journalEl = document.createElement('div'); journalEl.id = 'journalnote'; journalEl.hidden = true; document.body.appendChild(journalEl); let journalT = 0;
 alive.patchMaterials([charMesh, dog.mesh]);
 { const rp = alive.respawnPoint(); if (rp && params.get('reset') !== '1') { player.spawn(rp.x, rp.z); dog.place(rp.x - 2, rp.z - 2); } }
+// ---------- v0.15 castaway onboarding + thirst/hunger ----------
+const skipTitle = params.get('reset') === '1' || params.get('intro') === '0' || !DEM;
+if (params.get('new') === '1') { loaded2.fresh = true; }
+onboard = new Onboard({ scene, ground, waterAt, demW, alive, jungle, player, dog, params, touch: coarse || narrow(), toast: showToast,
+  saved: SAVE2, fresh: loaded2.fresh, skipTitle,
+  toGame: (pos) => { const zn = zoneById(SAVE2.zone); return utmToGame(zn, pos.e, pos.n); },
+  placePlayer: (x, z, face) => { swings.cancel(); moves.cancel(); player.carry.v = 0; player.vel.set(0, 0, 0); player.spawn(x, z); if (face !== undefined) { player.facing = face; cam.yaw = face; } dog.place(x - 1.5, z - 1.5); placeCamera(0, true); } });
+// v0.15 phone budget: the camp shares the gates' merged mesh (same toon material), and the opening props
+// (pot, pack, smoke) ride in it too, so neither costs a draw call.
+const mergedCamp = { src: null };
+function mergeIntoGates() {
+  if (!loop || !loop.gates || !loop.campMesh) return;
+  const base = mergedCamp.base || (mergedCamp.base = loop.gates.geometry);
+  const geos = [base, loop.campMesh.geometry];
+  if (onboard && onboard.props) geos.push(onboard.props.geometry);
+  const names = ['position', 'normal', 'color'];
+  const arrs = {}; let nv = 0; const counts = geos.map((g) => g.attributes.position.count);
+  for (const g of geos) if (g.index) console.warn('indexed geometry in merge');
+  nv = counts.reduce((a, b) => a + b, 0);
+  for (const n of names) { const size = 3, out = new Float32Array(nv * size); let o = 0; for (const g of geos) { if (g.attributes[n]) out.set(g.attributes[n].array, o * size); o += g.attributes.position.count; } arrs[n] = new THREE.BufferAttribute(out, size); }
+  const geo = new THREE.BufferGeometry(); for (const n of names) geo.setAttribute(n, arrs[n]);
+  geo.computeBoundingSphere(); geo.boundingSphere.radius += 50;
+  const old = loop.gates.geometry; loop.gates.geometry = geo; if (old !== base) old.dispose();
+  loop.gates.userData.tris = nv / 3;
+  loop.campMesh.visible = false; if (onboard && onboard.props) onboard.props.visible = false;
+  mergedCamp.src = loop.campMesh;
+}
+mergeIntoGates();
+if (skipTitle && loaded2.fresh && DEM) { /* tests and ?intro=0: no opening, the objective line stays hidden until a real Start */ }
 { const el = document.createElement('div'); el.id = 'clock'; document.body.appendChild(el); alive.clockEl = el; el.hidden = !alive.cycle; alive.applyTime(); }
 
 // ---------- loop ----------
@@ -571,14 +613,19 @@ let dogSwingSite = null; const tmpV = new THREE.Vector3(), UP_BARK = new THREE.V
 function step(dt, draw = true) {
   dt = Math.min(dt, 0.1);
   time += dt;
-  const inp = readInput();
+  const inp0 = readInput();
+  const cine = !!(onboard && onboard.inCine);
+  const inp = cine ? { f: 0, s: 0, sprint: false, dive: false, sneak: false } : inp0;
+  if (cine) { actionQueued = false; jumpQueued = false; slideQueued = false; }
   const fwd = { x: Math.sin(cam.yaw), z: Math.cos(cam.yaw) };
   const right = { x: -Math.cos(cam.yaw), z: Math.sin(cam.yaw) };
   const mv = { x: fwd.x * inp.f + right.x * inp.s, z: fwd.z * inp.f + right.z * inp.s };
   const anyInput = Math.hypot(inp.f, inp.s) > 0.1 || actionQueued || jumpQueued || slideQueued;
   heroAnim.pre();
   if (actionQueued) { actionQueued = false;
-    if (hogs && hogs.riding) hogs.dismount();
+    const oc = onboard && onboard.context();
+    if (oc) onboard.act(oc);
+    else if (hogs && hogs.riding) hogs.dismount();
     else if (hogs && hogs.context && !swings.near && !swings.active && !moves.active) hogAct();
     else if (alive.context && !swings.near && !swings.active && !moves.active) alive.act();
     else if (!moves.active && !swings.mountedOrSwinging && !swings.near && inspectNow()) { /* v0.13.2: deliberate Inspect */ }
@@ -600,7 +647,9 @@ function step(dt, draw = true) {
   heroAnim.post(dt, { state: player.state, speed: player.speed, input: anyInput, move: moves.active ? moves.mode : '', kind: moves.kind, swing: swings.active,
     ride: rideNow, rideBob: rideNow ? hogs.tame.bob : 0, rideLean: rideNow ? Math.min(1, hogs.tame.v / CHARGE_V) : 0 });
   if (fallsView && !fallsViewDone && Math.hypot(player.pos.x - fallsView.x, player.pos.z - fallsView.z) < 10) { fallsViewDone = true; heroAnim.queue('tada'); }
-  dog.update(dt, { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters,
+  const lead = onboard && onboard.mode !== 'intro' ? onboard.leadPoint() : null;
+  const dogFar = lead && Math.hypot(dog.pos.x - player.pos.x, dog.pos.z - player.pos.z) > 11;
+  dog.update(dt, lead && !dogFar ? { x: lead.x, z: lead.z, facing: player.facing, speed: 1.2 } : { x: player.pos.x, z: player.pos.z, facing: player.facing, speed: swings.active || moves.active ? 3 : player.speed }, { swing: swings.active ? (swings.site || dogSwingSite) : null, roosters,
     ride: rideNow ? { x: hogs.tame.x, z: hogs.tame.z, yaw: hogs.tame.yaw, v: hogs.tame.v } : null });
   if (hogs) { hogs.update(dt, { pos: player.pos, facing: player.facing, state: player.state, sneak: player.state === 'Sneaking' || player.state === 'Crouching', camp: loop ? loop.save.camp : TAME_CAMP, fruit: loop ? loop.fruit : 1, time, riding: hogs.riding }); hogJuice(dt); }
   if (player.sprintSwim && (swimSplashT -= dt) <= 0) { swimSplashT = 0.18; const f = player.facing; spray.emit(player.pos.x + Math.sin(f) * 0.7, player.water.level + 0.05, player.pos.z + Math.cos(f) * 0.7, 7, { speed: 1.7, up: 3.6, life: 0.6, r: 0.45 }); }
@@ -629,6 +678,11 @@ function step(dt, draw = true) {
   updateMarkers(dt);
   if (demTerrain) demTerrain.update(player.pos.x, player.pos.z);
   placeCamera(dt, false);
+  if (loop && loop.campMesh !== mergedCamp.src) mergeIntoGates();
+  if (onboard && onboard.active) onboard.update(dt, camera);
+  if (onboard && onboard.cam) { const c = onboard.cam; camera.position.set(c.x, c.y, c.z); camera.lookAt(c.tx, c.ty, c.tz); }
+  if (onboard && onboard.lying > 0) { charMesh.rotation.x = -Math.PI / 2 * Math.min(1, onboard.lying * 1.6); charMesh.position.y = player.pos.y + 0.25; } else if (charMesh.rotation.x !== 0 && onboard) charMesh.rotation.x = 0;
+  updateSound(dt);
   if (shotPose) { camera.position.set(shotPose.x, shotPose.y, shotPose.z); camera.lookAt(shotPose.tx, shotPose.ty, shotPose.tz); }
   trail.update(dt, time);
   const pw = player.water;
@@ -739,12 +793,13 @@ function otherAction() { return (hogs && (hogs.riding || hogs.context)) || alive
 function canInspect() { if (otherAction()) return false; inspectT -= 1; if (inspectT > 0 && alive._inspAt && Math.hypot(player.pos.x - alive._inspAt.x, player.pos.z - alive._inspAt.z) < 0.3 && Math.abs(player.facing - alive._inspFace) < 0.05) return alive._inspCache;
   inspectT = 6; alive._inspAt = { x: player.pos.x, z: player.pos.z }; alive._inspFace = player.facing; alive._inspCache = alive.inspectTarget(player, camera, { roosters, hogs }); return alive._inspCache; }
 function inspectNow() { if (!alive.inspectTarget(player, camera, { roosters, hogs })) return false; const r = alive.inspect(player, camera, { roosters, hogs }); inspectT = 0;
-  if (r && !r.isNew && alive.toast) alive.toast('🔍 ' + r.name + ' · already in your journal'); return true; }
+  if (r && !r.isNew && alive.toast) alive.toast('🔍 ' + r.name + ' · already in your journal'); if (onboard && r) onboard.inspectedPlant(r); return true; }
 function discoverPick(pk) {
   if (pk.kind === 'shell') { const k = pk.shell || 'puka'; return alive.discover(k === 'sunrise' ? 'puka' : k); }
   const key = pk.kind === 'apple' ? 'mtnapple' : pk.kind; return alive.discoverPlant(key, jungle.plantName ? jungle.plantName(key) : key);
 }
 function junglePick(pk) {
+  if (onboard && pk.kind !== 'shell' && pk.food) onboard.eat(pk.food);
   const firstFind = discoverPick(pk); // v0.13.2: a first pick still gives its food/pouch, but shows only its one journal toast
   if (pk.pouch) { if (loop) loop.addPouch(pk.kind); const n = loop ? loop.save.pouch[pk.kind] : 1; player.stamina = Math.min(player.gear.staminaMax, player.stamina + pk.food);
     if (!firstFind) showToast((pk.kind === 'guava' ? '🍈 Guava' : '🍎 Mountain apple') + ' in your pouch (' + n + '/5)'); return; }
@@ -753,8 +808,64 @@ function junglePick(pk) {
   if (!firstFind) showToast(pk.kind === 'mango' ? 'Ripe mango! +' + pk.food + ' stamina' : pk.kind === 'javaplum' ? 'Java plum snack +' + pk.food + ' stamina' : 'Seashell! ' + p.shells + ' in your tally');
 }
 
+// ---------- v0.15 environmental sound ----------
+const fallsPos = landmarks ? landmarks.list.find((l) => l.id === 'falls') : null;
+let soundT = 0;
+function shoreDist(x, z) { // metres to the sea, marching toward the shore normal
+  const sd = alive.seaDir || { x: 0, z: -1 };
+  for (let d = 0; d < 400; d += 6) { if (ground(x + sd.x * d, z + sd.z * d) < 0) return d; }
+  return 400;
+}
+function surfaceAt(P) {
+  const w = player.water; if (w && w.depth > 0.06) return 'water';
+  const sh = shoreDist(P.x, P.z), y = ground(P.x, P.z);
+  if (sh < 70 && y < 7) return 'sand';
+  const sd = jungle && jungle.streamD ? jungle.streamD(P.x, P.z) : 999;
+  if (sd < 7) return 'mud';
+  const sl = demW && demW.slopeAt ? demW.slopeAt(P.x, P.z, 3) : 0;
+  if (sl > 24) return 'rock';
+  return 'leaves';
+}
+function updateSound(dt) {
+  if (!DEM || !soundscape.ready) return;
+  soundT += dt;
+  if (soundT < 0.1 && soundscape._last) { soundscape.update({ ...soundscape._last, dt }); tickSave2(dt); return; }
+  soundT = 0;
+  const P = player.pos;
+  const lc = jungle && jungle.lcAt ? jungle.lcAt(P.x, P.z) : null;
+  const jg = lc && lc.ndvi != null ? Math.max(0.2, Math.min(1, lc.ndvi)) : 0.7;
+  const e = { dt, pos: { x: P.x, z: P.z }, yaw: cam.yaw, speed: player.speed, phase: alive.phase, hour: alive.hour,
+    shoreD: shoreDist(P.x, P.z), streamD: jungle && jungle.streamD ? jungle.streamD(P.x, P.z) : 999,
+    fallsD: fallsPos ? Math.hypot(P.x - fallsPos.x, P.z - fallsPos.z) : 9999, jungle: jg, ridge: Math.max(0, Math.min(1, (P.y - 60) / 160)),
+    agents: alive.agents, roosters: roosters.list, hogs: hogs ? hogs.boars : null, riding: !!(hogs && hogs.riding),
+    dog: { x: dog.pos.x, z: dog.pos.z, dist: Math.hypot(dog.pos.x - P.x, dog.pos.z - P.z), speed: dog.v || 0 },
+    surface: surfaceAt(P) };
+  soundscape._last = e; soundscape.update(e); tickSave2(dt);
+}
+
+// ---------- v0.15 save v2: snapshot the live state (global + current zone) ----------
+function save2() {
+  if (!DEM) return;
+  const s = SAVE2, G = s.global, zn = zoneById(s.zone || START_ZONE); s.zone = zn.id;
+  G.player.skills = JSON.parse(JSON.stringify(player.skills));
+  if (onboard) { G.player.thirst = +onboard.thirst.toFixed(3); G.player.hunger = +onboard.hunger.toFixed(3); }
+  if (loop) { G.inventory.items = { ...loop.save.items }; G.inventory.pouch = { ...loop.save.pouch }; G.inventory.gear = { ...loop.save.gear }; G.amulets = loop.save.items.amulet || 0;
+    G.progress = { camp: loop.save.camp, best: { ...loop.save.best }, daily: { ...loop.save.daily }, runs: loop.save.runs, hogBest: { ...(loop.save.hogBest || {}) } }; }
+  G.inventory.sticks = alive.sticks; G.journal.seen = { ...alive.seen };
+  G.settings = { sound: !sfxState.muted, volume: getVolume() };
+  const z = zoneState(s, zn.id);
+  z.markers = markers.filter((m) => m.done).map((m) => m.id); z.fires = alive.fires.slice(); z.respawn = alive.respawn; z.hour = +alive.hour.toFixed(3);
+  z.pos = { ...islandPos(zn, player.pos.x, player.pos.z), facing: +player.facing.toFixed(3) };
+  writeSave2(s);
+}
+let save2T = 0;
+function tickSave2(dt) { save2T += dt; if (save2T > 2 || (onboard && onboard.saveSoon)) { save2T = 0; if (onboard) onboard.saveSoon = false; save2(); } }
+addEventListener('pagehide', () => save2());
+
 // hooks for the automated tests and clip capture
 window.__game = {
+  onboard, soundscape, save2, get save2Stored() { return localStorage.getItem(SAVE2_KEY); }, saveLoaded: { fresh: loaded2.fresh, migrated: loaded2.migrated },
+  audioNodes,
   alive,
   quality,
   get pos() { return { x: player.pos.x, y: player.pos.y, z: player.pos.z }; },

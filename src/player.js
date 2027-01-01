@@ -265,7 +265,9 @@ export class Player {
     else if (REGEN[state]) ds = REGEN[state];
     if (ds < 0) { ds *= this.gear.drainMul; this.restT = 0; }
     else if (ds > 0) { this.restT = (this.restT || 0) + dt; if (this.restT < REGEN_DELAY) ds = 0; }
-    this.stamina = Math.min(this.gear.staminaMax, Math.max(0, this.stamina + ds * dt));
+    if (ds > 0 && this.regenMul != null) ds *= this.regenMul; // v0.15 thirst/hunger
+    const cap15 = this.gear.staminaMax * (this.stamCapMul != null ? this.stamCapMul : 1);
+    this.stamina = Math.min(this.stamina > cap15 ? this.stamina : cap15, Math.max(0, this.stamina + ds * dt));
     if (this.stamina <= 0) this.exhausted = true;
     else if (this.exhausted && this.stamina >= EXHAUST_RECOVER) this.exhausted = false;
     // XP for the activity you're doing
