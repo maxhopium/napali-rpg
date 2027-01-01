@@ -180,8 +180,8 @@ if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for
 // ?landmarks=0: the v0.9 valley without them, for before/after shots
 const landmarks = lmPlan ? buildLandmarks(lmPlan, { demW, ground, quality, grad, swingSites }) : null;
 if (landmarks) scene.add(landmarks.group);
-let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1, 1, 1, 1];
-function setGov(l) { alive.trim.birds = l >= 5; alive.trim.fish = l >= 6; alive.trim.land = l >= 7; jungle.setBirds(l < 1); if (hogs) hogs.hidden = l >= 2; roosters.mesh.visible = l < 3; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 4; }
+let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1, 1, 1, 1, 1];
+function setGov(l) { alive.trim.fish = l >= 6; alive.trim.land = l >= 7; alive.trim.birds = l >= 8; /* v0.14: birds (incl. butterflies) are the last wildlife trimmed, so they stay while riding on phones */ jungle.setBits(l < 1); /* v0.14: ground bits (stains, fallen fruit, shells) go first */ jungle.setBirds(l < 2); if (hogs) hogs.hidden = l >= 3; roosters.mesh.visible = l < 4; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 5; }
 let shotPose = null, phoneCut = 0; // test / receipt hook: a fixed eye position + look-at, hiker and dog hidden
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
@@ -661,8 +661,8 @@ function step(dt, draw = true) {
       // v0.12: one step at a time (soaring birds, then the wild boars, your own hog always shows, then the roosters, last the hiker's ink outline), and a step
       // only comes back when the calls it freed fit under 31 again, so the governor never flickers back over budget
       if (govMeasure) { govCost[govLevel] = Math.max(1, govMeasure - stats.calls); govMeasure = 0; }
-      else if (stats.calls > 30 && govLevel < (hogs ? 7 : 1)) { govMeasure = stats.calls; setGov(++govLevel); }
-      else if (govLevel > 0 && stats.calls + govCost[govLevel] <= 30) setGov(--govLevel); }
+      else if (stats.calls > 30 && govLevel < (hogs ? 8 : 2)) { govMeasure = stats.calls; setGov(++govLevel); }
+      else if (govLevel > 0 && stats.calls + govCost[govLevel] <= 30) setGov(--govLevel); /* v0.14: keep one call of headroom under 31, so a rock or fish school coming into view never pushes a frame to 32 */ }
   }
   updateHud(dt);
 }

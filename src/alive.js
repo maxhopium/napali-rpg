@@ -74,10 +74,11 @@ function aliveGeo() {
   const oct = () => new THREE.OctahedronGeometry(1, 0), tet = () => new THREE.TetrahedronGeometry(1, 0);
   const tri = (pts) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); return g; };
   const W = '#ffffff';
-  shape = 0; // flier
-  push(oct(), V(0, 0, 0, 0, 0, 0, 0.09, 0.08, 0.26), W, 0);
+  shape = 0; // flier (v0.14: fuller body + longer wings so seabirds read against the cliffs)
+  push(oct(), V(0, 0, 0, 0, 0, 0, 0.11, 0.1, 0.3), W, 0);
+  push(oct(), V(0, -0.01, 0.02, 0, 0, 0, 0.1, 0.07, 0.2), W, 0);
   push(tet(), V(0, 0.02, 0.3, Math.PI / 2, 0, 0, 0.05, 0.07, 0.05), W, 5);
-  for (const s of [-1, 1]) push(tri([0, 0, 0.1, s * 0.52, 0, -0.02, 0, 0, -0.12]), V(0, 0.02, 0), W, s < 0 ? 1 : 2);
+  for (const s of [-1, 1]) { push(tri([0, 0, 0.14, s * 0.62, 0, 0.02, s * 0.3, 0, -0.14]), V(0, 0.02, 0), W, s < 0 ? 1 : 2); push(tri([s * 0.3, 0, -0.14, s * 0.62, 0, 0.02, s * 0.95, 0, -0.2]), V(0, 0.02, 0), W, s < 0 ? 1 : 2); }
   push(tri([-0.06, 0, -0.2, 0.06, 0, -0.2, 0, 0, -0.42]), V(0, 0, 0), W, 3);
   shape = 1; // fish
   push(oct(), V(0, 0, 0, 0, 0, 0, 0.06, 0.11, 0.25), W, 0);
@@ -86,9 +87,12 @@ function aliveGeo() {
   push(oct(), V(0, 0.04, 0, 0, 0, 0, 0.42, 0.16, 0.5), '#4a6a3a', 0);
   push(tet(), V(0, 0.02, 0.58, Math.PI / 2, 0, 0, 0.1, 0.12, 0.08), '#7a8a5a', 5);
   for (const s of [-1, 1]) push(tri([s * 0.3, 0, 0.3, s * 0.75, 0, 0.2, s * 0.32, 0, 0.12]), V(0, 0, 0), '#6a7a4a', s < 0 ? 1 : 2);
-  shape = 3; // seal
-  push(oct(), V(0, 0.22, 0, 0, 0, 0, 0.34, 0.26, 0.95), '#8a8078', 0);
-  push(tet(), V(0, 0.3, 1.0, Math.PI / 2, 0, 0, 0.18, 0.22, 0.17), '#8a8078', 5);
+  shape = 3; // seal (v0.14: rounded body, raised chest, neck + head, rear flippers, so it no longer reads as a flat slab)
+  push(new THREE.SphereGeometry(1, 5, 3), V(0, 0.3, -0.05, 0, 0, 0, 0.36, 0.3, 0.9), '#8a8078', 0);
+  push(oct(), V(0, 0.42, 0.55, 0, 0, 0, 0.27, 0.27, 0.36), '#8f857c', 0);
+  push(oct(), V(0, 0.62, 0.86, 0, 0, 0, 0.14, 0.2, 0.2), '#8a8078', 5);
+  push(tet(), V(0, 0.6, 1.08, Math.PI / 2, 0, 0, 0.09, 0.1, 0.08), '#6a625a', 5);
+  for (const sd of [-1, 1]) push(tri([sd * 0.08, 0.12, -0.85, sd * 0.34, 0.1, -1.25, sd * 0.02, 0.12, -1.1]), V(0, 0, 0), '#6a625a', 3);
   for (const s of [-1, 1]) push(tri([s * 0.25, 0.08, 0.3, s * 0.55, 0.04, 0.05, s * 0.25, 0.08, 0.1]), V(0, 0, 0), '#6a625a', s < 0 ? 1 : 2);
   shape = 4; // dolphin
   push(oct(), V(0, 0, 0, 0, 0, 0, 0.22, 0.24, 0.95), '#6a7a8a', 0);
@@ -124,6 +128,11 @@ function aliveGeo() {
   push(tet(), V(0, 0.04, 0, 0, 0, 0, 0.07, 0.05, 0.08), W, 0);
   shape = 13; // shrimp
   push(tet(), V(0, 0.02, 0, 0, 0, 0, 0.025, 0.025, 0.07), '#d8c8b0', 0);
+  shape = 14; // v0.14 gecko on a rock: flat body, four splayed legs, long tail
+  push(oct(), V(0, 0.025, 0, 0, 0, 0, 0.035, 0.02, 0.09), '#7a9a4a', 0);
+  push(tet(), V(0, 0.025, 0.1, Math.PI / 2, 0, 0, 0.028, 0.035, 0.02), '#8aaa52', 5);
+  push(tri([-0.008, 0.02, -0.08, 0.008, 0.02, -0.08, 0, 0.015, -0.24]), V(0, 0, 0), '#6a8a40', 3);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) push(tri([sx * 0.03, 0.015, sz * 0.05, sx * 0.08, 0.005, sz * 0.05 + 0.02, sx * 0.075, 0.005, sz * 0.05 - 0.015]), V(0, 0, 0), '#6a8a40', 4);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('aRole', new THREE.Float32BufferAttribute(R, 1));
@@ -144,9 +153,9 @@ function subsetGeo(geo, shapes) {
 }
 const GROUP_OF = (shape) => shape === 0 || shape === 7 ? 'birds' : shape === 1 || shape === 12 || shape === 13 ? 'fish' : 'land';
 const SHAPE_OF = { soar: 0, seabird: 0, nightbird: 0, forest: 0, waterbird: 0, ground: 0, shore: 0, owl: 0, bat: 0, flyingfish: 1,
-  streamfish: 1, climber: 1, reef: 1, shark: 1, turtle: 2, seal: 3, dolphin: 4, whale: 5, goat: 6, deer: 6, insect: 7, moth: 7, small: 8, snail: 12, tidepool: 12, shell: 12, shrimp: 13 };
+  streamfish: 1, climber: 1, reef: 1, shark: 1, turtle: 2, seal: 3, dolphin: 4, whale: 5, goat: 6, deer: 6, insect: 7, moth: 7, small: 8, snail: 12, tidepool: 12, shell: 12, shrimp: 13, gecko: 14 };
 const SIZE_OF = { soar: 1.6, seabird: 1.1, nightbird: 0.9, forest: 0.32, waterbird: 0.8, ground: 0.45, shore: 0.45, owl: 0.9, bat: 0.5, flyingfish: 0.9,
-  streamfish: 0.6, climber: 0.45, reef: 0.7, shark: 3.2, turtle: 1.0, seal: 1.0, dolphin: 1.1, whale: 1.0, goat: 1.0, deer: 1.3, insect: 1.0, moth: 0.6, small: 1.0, snail: 1.0, tidepool: 1.2, shrimp: 1.0 };
+  streamfish: 0.6, climber: 0.45, reef: 0.7, shark: 3.2, turtle: 1.0, seal: 1.0, dolphin: 1.1, whale: 1.0, goat: 1.0, deer: 1.3, insect: 1.0, moth: 0.6, small: 1.0, snail: 1.0, tidepool: 1.2, shrimp: 1.0, gecko: 1.0 };
 
 // ---------- day/night ----------
 // [hour, tint rgb, brightness, fog rgb, sky horizon rgb, sky top rgb, night amount]
@@ -297,10 +306,10 @@ export class Alive {
     };
     mat.customProgramCacheKey = () => 'alive';
     // v0.13: split by size group so each copy only carries its own group's shapes
-    const GROUPS = { birds: [0, 7], fish: [1, 12, 13], land: [2, 3, 4, 5, 6, 8, 9, 10, 11] };
+    const GROUPS = { birds: [0, 7], fish: [1, 12, 13], land: [2, 3, 4, 5, 6, 8, 9, 10, 11, 14] };
     this.meshes = []; this.parts = {};
     for (const [name, shapes] of Object.entries(GROUPS)) {
-      const g2 = subsetGeo(geo, shapes), cap = name === 'land' ? (this.low ? 90 : 160) : (this.low ? 80 : 160);
+      const g2 = subsetGeo(geo, shapes), cap = name === 'land' ? (this.low ? 110 : 200) : (this.low ? 150 : 300);
       const mesh = new THREE.InstancedMesh(g2, mat, cap);
       mesh.name = 'alive-' + name; mesh.frustumCulled = false; mesh.count = 0; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); anim.setUsage(THREE.DynamicDrawUsage); g2.setAttribute('aAnim', anim);
@@ -396,6 +405,44 @@ export class Alive {
     this.sites.forEach((st, i) => { for (let j = 0; j < 5; j++) add(j === 4 ? 'mosquito' : 'casemoth', st.x, st.y + 1, st.z, { mode: 'moth', site: i, r: 0.6 + rnd() * 0.8 }); });
     ['carelia'].forEach((sp) => { for (let j = 0; j < 3; j++) { const p = this.trailAt(700 + j * 600), x = p.x - p.tz * 3, z = p.z + p.tx * 3; add(sp, x, g(x, z), z, { mode: 'still' }); } });
     this.shellList = this.jungle ? this.jungle.stats().shells.list : [];
+    // ---- v0.14 density: visibly more life on screen ----
+    const poolsAll = W.pools;
+    { // forest birds: more flitting through the canopy beside the trail
+      const n = this.low ? 26 : 44;
+      for (let i = 0; i < n; i++) { const sp = forest[i % forest.length], p = trailAt(60 + rnd() * (TL - 160)), off = (rnd() < 0.5 ? -1 : 1) * (4 + rnd() * 14);
+        const x = p.x - p.tz * off, z = p.z + p.tx * off; if (g(x, z) < 1) continue;
+        add(sp, x, g(x, z) + 3 + rnd() * 6, z, { mode: 'flit', r: 3 + rnd() * 6 }); }
+      // birds crossing the sky over the valley
+      for (let i = 0; i < (this.low ? 8 : 14); i++) { const sp = ['whiteeye', 'myna', 'javasparrow', 'housefinch', 'spotteddove'][i % 5], p = trailAt(150 + rnd() * (TL - 300));
+        add(sp, p.x, g(p.x, p.z) + 16 + rnd() * 14, p.z, { mode: 'circle', r: 25 + rnd() * 35, w: (0.12 + rnd() * 0.1) * (rnd() < 0.5 ? -1 : 1) }); }
+    }
+    { // seabirds working the cliffs above the beach
+      const seaIds = ['noio', 'koaeula', 'uaukani', 'aabrown', 'aared'];
+      for (let i = 0; i < (this.low ? 8 : 14); i++) { const a = (rnd() - 0.5) * 260, d = -10 - rnd() * 40;
+        const x = b0.x - sea.x * d + sea.z * a, z = b0.z - sea.z * d - sea.x * a;
+        add(seaIds[i % seaIds.length], x, Math.max(g(x, z), 0) + 18 + rnd() * 30, z, { mode: 'circle', r: 18 + rnd() * 30, w: (0.2 + rnd() * 0.2) * (rnd() < 0.5 ? -1 : 1) }); }
+    }
+    { // chickens (red junglefowl) around the trail
+      for (let i = 0; i < (this.low ? 10 : 16); i++) { const p = trailAt(30 + rnd() * (TL * 0.6)), off = (rnd() < 0.5 ? -1 : 1) * (2.5 + rnd() * 5);
+        const x = p.x - p.tz * off, z = p.z + p.tx * off; if (g(x, z) < 1 || this.waterAt(x, z).depth > 0) continue;
+        add('junglefowl', x, g(x, z), z, { mode: 'walk', r: 2.5 }); }
+    }
+    // fish schools + opae in every pool; butterflies + damselflies near the water; geckos on rocks by the pools and trail
+    poolsAll.forEach((p) => {
+      const nF = this.low ? 5 : 8;
+      for (let j = 0; j < nF; j++) add(j % 2 ? 'nakea' : 'akupa', p.x + (rnd() - 0.5) * p.r * 0.7, p.level - 0.35, p.z + (rnd() - 0.5) * p.r * 0.7, { mode: 'swim', r: p.r * (0.2 + rnd() * 0.3), lvl: p.level - 0.35 });
+      for (let j = 0; j < 3; j++) add('opae', p.x + (rnd() - 0.5) * p.r * 0.8, p.level - 0.12, p.z + (rnd() - 0.5) * p.r * 0.8, { mode: 'swim', r: p.r * 0.3, lvl: p.level - 0.12 });
+      for (let j = 0; j < 4; j++) { const a = rnd() * 6.28, rr = p.r + 1 + rnd() * 3, x = p.x + Math.cos(a) * rr, z = p.z + Math.sin(a) * rr;
+        add(j % 2 ? 'butterfly' : 'damselfly', x, Math.max(g(x, z), p.level) + 0.8 + rnd() * 0.8, z, { mode: 'flit', r: 1.2 + rnd() * 1.5 }); }
+      for (let j = 0; j < 2; j++) { const a = rnd() * 6.28, rr = p.r + 0.8 + rnd() * 2, x = p.x + Math.cos(a) * rr, z = p.z + Math.sin(a) * rr;
+        this.agents.push({ sp: 'gecko', group: 'gecko', act: 'day', x, y: g(x, z) + 0.25, z, hx: x, hy: g(x, z) + 0.25, hz: z, yaw: rnd() * 6.28, ph: rnd() * 6.28, mode: 'still', decor: true }); }
+    });
+    for (let i = 0; i < (this.low ? 12 : 20); i++) { const p = trailAt(100 + rnd() * (TL - 200)), off = (rnd() < 0.5 ? -1 : 1) * (3 + rnd() * 6);
+      const x = p.x - p.tz * off, z = p.z + p.tx * off; if (g(x, z) < 1) continue;
+      this.agents.push({ sp: 'gecko', group: 'gecko', act: 'day', x, y: g(x, z) + 0.3, z, hx: x, hy: g(x, z) + 0.3, hz: z, yaw: rnd() * 6.28, ph: 0, mode: 'still', decor: true });
+      if (i % 2 === 0) add('butterfly', x, g(x, z) + 1.0, z, { mode: 'flit', r: 1.5 }); }
+    // an occasional extra goat on the cliffs
+    for (let i = 0; i < 4; i++) { const p = trailAt(350 + i * 520); for (const off of [45, -45, 75, -75, 110, -110]) { const x = p.x - p.tz * off, z = p.z + p.tx * off; if (g(x, z) > 50 && slope(x, z) > 26) { add('goat', x, g(x, z), z, { mode: 'walk', r: 3 }); break; } } }
     ['niihau', 'auger', 'drupe'].forEach((sp, i) => { for (let j = 0; j < 3; j++) { const p = seaAt(6 + j * 3, -30 + i * 28 + j * 4); if (g(p.x, p.z) > 0.4) add(sp, p.x, g(p.x, p.z), p.z, { mode: 'still' }); } });
   }
 
@@ -481,7 +528,7 @@ export class Alive {
   // every animal that can be sighted, with its current position
   sightTargets(ctx) {
     const out = [];
-    for (const a of this.agents) if (a.on && a.group !== 'shell' && !this.seen[a.sp]) out.push({ sp: a.sp, group: a.group, x: a.x, y: a.y, z: a.z });
+    for (const a of this.agents) if (a.on && !a.decor && a.group !== 'shell' && !this.seen[a.sp]) out.push({ sp: a.sp, group: a.group, x: a.x, y: a.y, z: a.z });
     if (ctx.roosters && this.active('day') && !this.seen.junglefowl) for (const c of ctx.roosters.list) out.push({ sp: 'junglefowl', group: 'rooster', x: c.x, y: this.ground(c.x, c.z) + 0.3, z: c.z });
     if (ctx.hogs && ctx.hogs.boars && !this.seen.pig) for (const b of ctx.hogs.boars) if (b.active !== false) out.push({ sp: 'pig', group: 'hog', x: b.x, y: (b.y || 0) + 0.4, z: b.z });
     if (this.jungle && this.jungle.birdsOn && this.jungle.birdPos && this.active('day')) for (const B of this.jungle.birdPos()) { const sp = B.kind === 'koae' ? 'koaekea' : 'iwa'; if (!this.seen[sp]) out.push({ sp, group: 'soar', x: B.x, y: B.y, z: B.z }); }

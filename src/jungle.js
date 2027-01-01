@@ -55,6 +55,10 @@ export const SPECIES = {
   akulikuli: U({ name: 'ʻākulikuli', h: [0.15, 0.25], w: [0.12, 0.18], lean: [0.8, 1], sway: 0.01, leaf: ['#6a9a4a', '#7aa652'], tip: ['#e07aa8'] }),
   pohuehue: U({ name: 'pōhuehue', h: [0.12, 0.2], w: [0.2, 0.3], lean: [0.9, 1], sway: 0.01, leaf: ['#4f9a3a', '#5aa842'], tip: ['#d85aa8'] }),
   lilikoi: U({ name: 'lilikoʻi vine', h: [0.5, 1], w: [0.18, 0.26], lean: [0.5, 0.8], sway: 0.03, leaf: ['#3f7f3a'], tip: ['#9a6ac8', '#f4f4f4'] }),
+  morningglory: U({ name: 'morning glory vine', h: [0.15, 0.3], w: [0.3, 0.5], lean: [0.9, 1.1], sway: 0.02, leaf: ['#3f8a3a', '#4a9440'], tip: ['#b07ad8', '#e8e0f4', '#d86ab8'] }),
+  grassclump: U({ name: 'grass clumps', h: [0.35, 0.7], w: [0.06, 0.1], lean: [0.25, 0.5], sway: 0.14, leaf: ['#6aa03a', '#7aae42', '#5a9034'], tip: ['#b8cc62', '#c8d878'] }),
+  guavathicket: U({ name: 'guava thicket', h: [0.9, 1.6], w: [0.3, 0.45], lean: [0.3, 0.55], sway: 0.04, leaf: ['#4f8f3c', '#5a9a42', '#3f7f34'], tip: ['#8fbf5a', '#f0d34a'] }),
+  plumeria: T({ name: 'plumeria', tH: [1.4, 2.2], tW: [0.14, 0.2], cW: [2.2, 3.2], cH: [1.8, 2.6], leaf: ['#4f8a3a', '#5a9442'], trunk: '#8a8070', fruit: ['#fbf6e4', '#fff4b0', '#f8d0dc'], fw: [0.32, 0.42] }),
   ground: U({ name: 'ground-cover herbs', card: true, h: [0.2, 0.45], w: [0.1, 0.2], lean: [0.4, 0.8], sway: 0.03, leaf: ['#6a9a3a', '#8aa64a', '#a0b85a', '#5a8a3a'], tip: ['#e8dc6a', '#d8a0a8', '#eef0e0', '#a0b85a', '#a0b85a', '#9ab052'] }),
 };
 export const HABITATS = ['beach', 'stream', 'floor', 'wet', 'dry', 'cliff'];
@@ -74,6 +78,26 @@ const SMALL = {
   wet: { uluhe: 6, kahili: 2, ground: 2, awapuhi: 1 },
   dry: { pili: 8, ground: 1 },
   cliff: { pili: 5 },
+};
+// v0.14 understory + ground layer (densified within the same habitat + land-cover rules)
+const UNDER = {
+  beach: { pohuehue: 3, akulikuli: 2, grassclump: 1 },
+  stream: { awapuhi: 4, heliconia: 2, uluhe: 2, ground: 3, grassclump: 2, morningglory: 1 },
+  floor: { ground: 4, awapuhi: 3, grassclump: 3, guavathicket: 2, uluhe: 1, heliconia: 1, morningglory: 1, lilikoi: 1 },
+  wet: { uluhe: 6, hapuu: 0, kahili: 2, ground: 2, awapuhi: 1, grassclump: 1 },
+  dry: { pili: 6, grassclump: 3, ground: 1, guavathicket: 1 },
+  cliff: { pili: 4, grassclump: 1 },
+};
+const LC_UNDER = {
+  alienForest: { d: 1.1, w: { awapuhi: 1.6, guavathicket: 1.6, heliconia: 1.4, morningglory: 1.3, uluhe: 0.5 } },
+  alienShrub: { d: 1.05, w: { guavathicket: 2.6, morningglory: 1.6, lilikoi: 1.5, uluhe: 0.6 } },
+  nativeWet: { d: 1, w: { uluhe: 1.8, kahili: 0.6, guavathicket: 0.5 } },
+  nativeMesic: { d: 0.95, w: { uluhe: 1.3, pili: 1.3, grassclump: 1.2 } },
+  uluhe: { d: 1.15, w: { uluhe: 4 } },
+  wetCliff: { d: 0.9, w: { uluhe: 1.5 } },
+  dryCliff: { d: 0.8, w: { pili: 1.8 } },
+  grass: { d: 1, w: { pili: 3, grassclump: 2.5, ground: 2 } },
+  bare: { d: 0.3, w: {} },
 };
 // v0.11 real land cover (data/landcover.json: USGS Carbon Assessment of Hawaiʻi land-cover map, 30 m, + a Sentinel-2 NDVI median, 10 m).
 // The lidar habitat still decides WHICH species may grow at a spot (HOME); the mapped land-cover class re-weights that habitat's mix
@@ -114,7 +138,9 @@ export function makeLandcover(lc) {
   return { code, group, ndvi, classes: lc.classes, cols: g.cols, rows: g.rows, cell: g.cell_m, hasNdvi: !!nd };
 }
 export const HOME = {}; // species -> habitats it may spawn in
-for (const tab of [BIG, SMALL]) for (const [h, w] of Object.entries(tab)) for (const k of Object.keys(w)) (HOME[k] = HOME[k] || []).push(h);
+for (const tab of [BIG, SMALL, UNDER]) for (const [h, w] of Object.entries(tab)) for (const k of Object.keys(w)) (HOME[k] = HOME[k] || []).push(h);
+// v0.14 extras are placed by the understory pass / shelter ring, so their allowed habitats are listed here
+for (const [k, hs] of Object.entries({ ki: ['stream'], hapuu: ['stream', 'cliff'], plumeria: ['floor', 'wet', 'cliff', 'stream'] })) HOME[k] = [...new Set([...(HOME[k] || []), ...hs])];
 const KEYS = Object.keys(SPECIES), KI = Object.fromEntries(KEYS.map((k, i) => [k, i]));
 const COLS = {}; const col = (h) => COLS[h] || (COLS[h] = new THREE.Color(h));
 
@@ -139,6 +165,12 @@ function treeGeo() {
     parts.push([new THREE.IcosahedronGeometry(1, 0).scale(sx, sy, sz).translate(x, y, z), 1, null]);
   for (const c of [[0.62, 0.12, 0.33], [-0.55, 0.16, 0.4], [0.1, 0.08, -0.68], [-0.3, 0.2, -0.62], [0.68, 0.3, -0.26]])
     parts.push([new THREE.TetrahedronGeometry(0.26).translate(c[0], c[1], c[2]), 2, () => c]);
+  // v0.14 lianas hanging off the banyan crown (role 3; aCen.x = top 1 / bottom 0)
+  for (const [x, z, len] of [[0.7, 0.25, 0.62], [-0.62, 0.42, 0.5], [0.2, -0.78, 0.7], [-0.35, -0.66, 0.42], [0.82, -0.3, 0.55]]) {
+    const w = 0.018, y0 = 0.42, y1 = 0.42 - len;
+    parts.push([tri([x - w, y0, z], [x + w, y0, z], [x + w * 0.6, y1, z + 0.03]), 3, (px, py) => [py > y0 - 0.01 ? 1 : 0, 0, 0]]);
+    parts.push([tri([x - w, y0, z], [x + w * 0.6, y1, z + 0.03], [x - w * 0.6, y1, z + 0.03]), 3, (px, py) => [py > y0 - 0.01 ? 1 : 0, 0, 0]]);
+  }
   return merge(parts);
 }
 function rosGeo() {
@@ -161,6 +193,17 @@ function tuftGeo() {
     parts.push([tri([d[0] * 0.15 + p[0], 0, d[1] * 0.15 + p[1]], [d[0] * 0.15 - p[0], 0, d[1] * 0.15 - p[1]], [d[0], 1, d[1]]), 0, null]); }
   return merge(parts);
 }
+// v0.14 far-tree impostor: two crossed canopy cards (4 tris instead of the 8-tri octahedron)
+function impGeo() {
+  const parts = [];
+  for (const a of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]) { const c = Math.cos(a), s = Math.sin(a), P = (u, v) => [u * c, v, u * s];
+    if (a === Math.PI / 4 || a === -Math.PI / 4) continue;
+    // diamond card: 2 tris per plane, 4 tris per impostor
+    const L = P(-0.95, -0.05), R = P(0.95, -0.05), Bt = P(0, -0.8), Tp = P(0, 0.95);
+    parts.push([tri(L, Bt, Tp), 0, null]); parts.push([tri(Bt, R, Tp), 0, null]);
+  }
+  return merge(parts);
+}
 function birdGeo() {
   return merge([[tri([0, 0, 0.5], [-0.12, 0, 0], [0.12, 0, 0]), 0, null], [tri([-0.12, 0, 0], [0, 0, -0.35], [0.12, 0, 0]), 0, null],
     [tri([-0.08, 0, 0.16], [-1, 0, -0.06], [-0.08, 0, -0.12]), 1, null], [tri([0.08, 0, 0.16], [0.08, 0, -0.12], [1, 0, -0.06]), 1, null],
@@ -174,19 +217,24 @@ const CUT = (center, radius) => '#include <project_vertex>\n  { vec3 tc = (model
 function jmat(key, grad, U, decl, body, cut, side) {
   const m = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: grad, side: side || THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uPlayer = U.uPlayer; sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = 'uniform vec3 uPlayer; uniform float uTime; varying vec3 vJCol;\n' + decl + '\n' + sh.vertexShader
+    sh.uniforms.uPlayer = U.uPlayer; sh.uniforms.uTime = U.uTime; if (U.uBanyan) sh.uniforms.uBanyan = U.uBanyan;
+    sh.vertexShader = 'uniform vec3 uPlayer; uniform float uTime; uniform float uBanyan; varying vec3 vJCol;\n' + decl + '\n' + sh.vertexShader
       .replace('#include <begin_vertex>', body).replace('#include <project_vertex>', cut || '#include <project_vertex>');
     sh.fragmentShader = 'varying vec3 vJCol;\n' + sh.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse * vJCol, opacity );');
   };
   m.customProgramCacheKey = () => 'jungle-' + key;
   return m;
 }
-const TREE_V = 'attribute float aRole; attribute vec3 aCen; attribute vec4 aShape; attribute vec3 aLeaf; attribute vec4 aFruit; attribute vec3 aTrunk;';
+const TREE_V = 'attribute float aRole; attribute vec3 aCen; attribute vec4 aShape; attribute vec3 aLeaf; attribute vec4 aFruit; attribute vec3 aTrunk; attribute float aKind;';
 const TREE_B = 'vec3 transformed;\n' +
   'if (aRole < 0.5) { transformed = vec3(position.x * aShape.y, position.y * (aShape.x + 0.3) - 0.3, position.z * aShape.y); vJCol = aTrunk; }\n' +
   'else if (aRole < 1.5) { transformed = vec3(position.x * aShape.z, position.y * aShape.w + aShape.x, position.z * aShape.z); vJCol = aLeaf * (0.78 + 0.4 * clamp(position.y, 0.0, 1.0)); }\n' +
-  'else { vec3 c = vec3(aCen.x * aShape.z, aCen.y * aShape.w + aShape.x, aCen.z * aShape.z); transformed = c + (position - aCen) * aFruit.w; vJCol = aFruit.rgb; }';
+  'else if (aRole < 2.5) { vec3 c = vec3(aCen.x * aShape.z, aCen.y * aShape.w + aShape.x, aCen.z * aShape.z); transformed = c + (position - aCen) * aFruit.w; vJCol = aFruit.rgb; }\n' +
+  'else { float bn = 1.0 - step(0.5, abs(aKind - uBanyan)); transformed = vec3(position.x * aShape.z, aShape.x + position.y * aShape.w, position.z * aShape.z) * bn; vJCol = vec3(0.36, 0.27, 0.17); }\n' +
+  // v0.14 neighbours differ: per-instance crown stretch + lean from the instance position
+  'if (aRole > 0.5 && aRole < 1.5) { float h1 = fract(sin(instanceMatrix[3].x * 12.9898 + instanceMatrix[3].z * 78.233) * 43758.5453), h2 = fract(h1 * 31.71 + 0.37);\n' +
+  '  transformed.x = transformed.x * (0.82 + 0.36 * h1) + (h2 - 0.5) * 0.25 * aShape.z * clamp(position.y, 0.0, 1.0); transformed.z *= 1.18 - 0.36 * h1; transformed.y = aShape.x + (transformed.y - aShape.x) * (0.88 + 0.26 * h2);\n' +
+  '  vJCol *= 0.88 + 0.24 * fract(h2 * 7.3); }';
 const ROS_B = 'vec3 transformed;\n' +
   'if (aRole < 0.5) { transformed = vec3(position.x * aShape.y, position.y * (aShape.x + 0.2) - 0.2, position.z * aShape.y); vJCol = aTrunk; }\n' +
   'else if (aRole < 1.5) { float t = aCen.x; transformed = position * aShape.z; transformed.y += aShape.x - aFruit.w * t * t * aShape.z; vJCol = aLeaf * (0.72 + 0.45 * t); }\n' +
@@ -202,14 +250,14 @@ const TUFT_B = 'vec3 transformed; float t = position.y;\n' +
 export function buildJungle(o) {
   const { demW, ground, waterAt, quality, grad } = o;
   const acts = o.acts || [], high = quality === 'high';
-  const CAP = high ? { tree: 420, ros: 140, tuft: 1400, imp: 1600, bits: 900, birds: 12 } : { tree: 120, ros: 48, tuft: 450, imp: 700, bits: 260, birds: 8 };
-  const RAD = high ? { tree: 160, ros: 120, tuft: 75, imp: 900, bits: 50 } : { tree: 110, ros: 75, tuft: 46, imp: 560, bits: 32 };
+  const CAP = high ? { tree: 420, ros: 220, tuft: 2600, imp: 3600, bits: 1400, birds: 12 } : { tree: 120, ros: 80, tuft: 1000, imp: 1800, bits: 520, birds: 8 };
+  const RAD = high ? { tree: 160, ros: 120, tuft: 95, imp: 900, bits: 60 } : { tree: 110, ros: 75, tuft: 62, imp: 560, bits: 40 };
   // phone tier: the whole jungle shares one triangle budget (what the old forest clumps cost), impostors take what is left
   let TRI_BUDGET = high ? 60000 : 18500; const TRI_BASE = TRI_BUDGET;
   const trail = demW.trail, stream = demW.stream, HW = typeof stream.HW === 'number' ? stream.HW : 4;
   const hDry = o.hDry || 170;
   const rnd = mulberry32(o.seed || 8128), nz = makeNoise(31);
-  const U = { uPlayer: { value: new THREE.Vector3() }, uTime: { value: 0 } };
+  const U = { uPlayer: { value: new THREE.Vector3() }, uTime: { value: 0 }, uBanyan: { value: KI.banyan } };
   const trailD = (x, z, r) => { const q = trail.nearest(x, z, r); return q ? q.d : Infinity; };
   const streamD = (x, z, r) => { const q = stream.nearest(x, z, r); return q ? q.d : Infinity; };
   const slopeAt = demW.slopeAt || ((x, z) => Math.atan(Math.hypot(ground(x + 3, z) - ground(x - 3, z), ground(x, z + 3) - ground(x, z - 3)) / 6) * 57.3);
@@ -226,7 +274,7 @@ export function buildJungle(o) {
     return 'wet';
   }
   const mixCache = new Map();
-  const mixW = (tab, ltab, hab, grp) => { const key = (tab === BIG ? 'B' : 'S') + hab + '/' + grp; let w = mixCache.get(key); if (w) return w;
+  const mixW = (tab, ltab, hab, grp) => { const key = (tab === BIG ? 'B' : tab === SMALL ? 'S' : 'U') + hab + '/' + grp; let w = mixCache.get(key); if (w) return w;
     w = { ...tab[hab] }; const m = grp && ltab[grp] ? ltab[grp].w : null; if (m) for (const k in w) if (m[k]) w[k] *= m[k]; mixCache.set(key, w); return w; };
   // NDVI 0.80 (closed canopy) -> ~0.93, 0.60 (open / patchy) -> ~0.63, capped [0.45, 1.15]
   const ndviF = (x, z) => { const v = LCD ? LCD.ndvi(x, z) : null; return v === null ? 1 : Math.min(1.15, Math.max(0.45, 0.55 + (v - 0.55) * 1.5)); };
@@ -257,9 +305,11 @@ export function buildJungle(o) {
 
   // record builders
   function addTree(key, x, z, hab, forced) {
-    const S = SPECIES[key], y = ground(x, z), tH = lerp(S.tH), tW = lerp(S.tW), cW = lerp(S.cW), cH = lerp(S.cH), lc = col(one(S.leaf)).clone().offsetHSL((rnd() - 0.5) * 0.03, (rnd() - 0.5) * 0.1, (rnd() - 0.5) * 0.06), tc = col(S.trunk);
+    const S = SPECIES[key], y = ground(x, z), tH = lerp(S.tH), tW = lerp(S.tW), cW = lerp(S.cW), cH = lerp(S.cH), lc = col(one(S.leaf)).clone().offsetHSL((rnd() - 0.5) * 0.07, (rnd() - 0.5) * 0.22, (rnd() - 0.5) * 0.14), tc = col(S.trunk);
     let fc = S.fruit ? col(one(S.fruit)) : col('#000000'), fw = S.fruit ? lerp(S.fw) : 0, ripe = 1;
     if (key === 'mango' && !forced && rnd() > S.ripe) { ripe = 0; fc = col(S.unripe); }
+    if (key === 'ohia' && rnd() < 0.22) fc = col(one(['#f2c230', '#f08a2a', '#f4e6a0'])); // a few yellow / orange lehua among the red
+    if ((key === 'ohia' || key === 'hau') && fw) fw *= 1.35;
     const i = push(L.tree, [x, y, z, rnd() * 6.283, tH, tW, cW, cH, lc.r, lc.g, lc.b, fc.r, fc.g, fc.b, fw, tc.r, tc.g, tc.b, KI[key], ripe]);
     tally(key, x, z, hab);
     if (key === 'javaplum') javaTrees.push(i);
@@ -273,7 +323,7 @@ export function buildJungle(o) {
     tally(key, x, z, hab);
   }
   function addTuft(key, x, z, hab) {
-    const S = SPECIES[key], y = ground(x, z), lc = col(one(S.leaf)).clone().offsetHSL((rnd() - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.08), tc = col(one(S.tip));
+    const S = SPECIES[key], y = ground(x, z), lc = col(one(S.leaf)).clone().offsetHSL((rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.16, (rnd() - 0.5) * 0.12), tc = col(one(S.tip));
     push(L.tuft, [x, y, z, rnd() * 6.283, lerp(S.h), lerp(S.w), lerp(S.lean), S.sway * (0.6 + rnd() * 0.8), lc.r, lc.g, lc.b, tc.r, tc.g, tc.b, KI[key], 0]);
     tally(key, x, z, hab);
   }
@@ -304,12 +354,12 @@ export function buildJungle(o) {
   }
   const t0 = performance.now();
   // ---- big grid: trees, rosettes, bamboo ----
-  const SB = 5.5;
+  const SB = 4.3; // v0.14: tighter big grid = more trees (same land-cover weights)
   for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) {
     const fd = fieldD[j * NG + i]; if (fd > RB) continue;
     const far = fd > RB * 0.55;
     for (let x0 = i * CG; x0 < (i + 1) * CG; x0 += SB) for (let z0 = j * CG; z0 < (j + 1) * CG; z0 += SB) {
-      if (far && rnd() < 0.45) continue;
+      if (far && rnd() < 0.2) continue; // v0.14: far slopes keep most of their trees (drawn as impostors)
       const x = x0 + rnd() * SB, z = z0 + rnd() * SB, h = ground(x, z);
       if (h < 0.8 || h > 1300) continue;
       if (Math.hypot(x - grove.x, z - grove.z) < 15) continue;
@@ -338,6 +388,33 @@ export function buildJungle(o) {
       const hab = habitat(x, z, h, sl); addTuft(pickW(mixW(SMALL, LC_SMALL, hab, grp)), x, z, hab);
     }
   }
+  // ---- v0.14 understory + ground layer: fern mats, ginger, grass clumps, guava thickets, morning glory, out to the slopes ----
+  const understory = { tuft: 0, hapuu: 0, ki: 0 };
+  {
+    const RU = high ? 300 : 240, SU = 2.3;
+    for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) {
+      if (fieldD[j * NG + i] > RU) continue;
+      for (let x0 = i * CG; x0 < (i + 1) * CG; x0 += SU) for (let z0 = j * CG; z0 < (j + 1) * CG; z0 += SU) {
+        const x = x0 + rnd() * SU, z = z0 + rnd() * SU, h = ground(x, z); if (h < 0.8 || h > 1300) continue;
+        const sl = slopeAt(x, z, 3), grp = LCD ? LCD.group(x, z) : null;
+        const patch = 0.55 + 0.9 * nz.fbm(x * 0.035 + 7, z * 0.035, 2); // mats and thickets clump together
+        if (rnd() > Math.min(1, slopeDens(sl) * 0.8 * lcDens(grp, LC_UNDER) * ndviF(x, z) * patch)) continue;
+        if (waterAt(x, z).depth > 0 || trailD(x, z, 4) < 2.3 || blocked(x, z, false)) continue;
+        const hab = habitat(x, z, h, sl), key = pickW(mixW(UNDER, LC_UNDER, hab, grp));
+        addTuft(key, x, z, hab); understory.tuft++;
+        // hāpuʻu tree ferns and kī clusters rise out of the understory in wet forest and along the stream
+        const u = rnd();
+        if ((hab === 'wet' || hab === 'stream' || grp === 'nativeWet') && u < 0.07 && trailD(x, z, 8) > 6.5 && !blocked(x, z, true)) { addRos('hapuu', x + 0.8, z - 0.6, hab); understory.hapuu++; }
+        else if ((hab === 'floor' || hab === 'stream') && u > 0.95 && trailD(x, z, 8) > 6.2) { for (let q = 0; q < 3; q++) { const a = rnd() * 6.28, rr = rnd() * 1.2; const kx = x + Math.cos(a) * rr, kz = z + Math.sin(a) * rr; if (trailD(kx, kz, 8) < 5.0) continue; addRos('ki', kx, kz, hab); understory.ki++; } }
+      }
+    }
+  }
+  // ---- v0.14 plumeria near the picnic shelter (clear[0] is the shelter clearing) ----
+  let plumeriaN = 0;
+  if (clear[0]) { const c = clear[0];
+    for (let q = 0; q < 7; q++) { const a = q * 0.9 + 0.3, r = c.r + 1.5 + (q % 3) * 1.6, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+      if (waterAt(x, z).depth > 0 || trailD(x, z, 8) < 4.6 || ground(x, z) < 1) continue;
+      addTree('plumeria', x, z, habitat(x, z, ground(x, z), slopeAt(x, z, 3))); plumeriaN++; } }
   // ---- ground bits: java plum stains + fallen fruit ----
   const STAIN = [col('#4a2a4e'), col('#553058'), col('#3e2444')], JF = [col('#2e1038'), col('#3a1448'), col('#4a1a58')];
   for (const ti of javaTrees) {
@@ -361,6 +438,17 @@ export function buildJungle(o) {
     let s = 0; for (const t of SHELLS) s += t.w; let r = rnd() * s, sh = SHELLS[0]; for (const t of SHELLS) { r -= t.w; if (r <= 0) { sh = t; break; } }
     const k = 1.3 + rnd() * 0.5; addBit(px, pz, rnd() * 6.28, sh.sx * k, sh.sz * k, col(one(sh.c)), 2); shellList.push({ x: px, z: pz, kind: sh.kind }); shellCounts[sh.kind] = (shellCounts[sh.kind] || 0) + 1; shellN++;
   }
+  // ---- v0.14 fallen leaves + fallen fruit under the trees near the trail ----
+  const LEAF = [col('#8a6a2e'), col('#a8843a'), col('#6e7a2a'), col('#9a5a2a'), col('#b89a48')], FALLEN = { mango: '#e8a030', guava: '#e8d060', strawguava: '#b8283a', breadfruit: '#9cc23e', ulu: '#9cc23e', kukui: '#8a7a50', mtnapple: '#c4185a' };
+  let leafN = 0, fallenN = 0;
+  for (let k = 0; k < L.tree.n; k++) {
+    const b = k * 20, x = L.tree.d[b], z = L.tree.d[b + 2]; if (trailD(x, z, 40) > 40) continue;
+    const cW = L.tree.d[b + 6], key = KEYS[L.tree.d[b + 18]];
+    for (let q = 0; q < 3; q++) { const a = rnd() * 6.28, r = rnd() * cW * 0.7, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (waterAt(px, pz).depth > 0) continue; addBit(px, pz, rnd() * 6.28, 0.22 + rnd() * 0.16, 0.12 + rnd() * 0.08, one(LEAF), 3); leafN++; }
+    if (FALLEN[key] && rnd() < 0.7) { const a = rnd() * 6.28, r = 0.6 + rnd() * cW * 0.5, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (waterAt(px, pz).depth === 0) { addBit(px, pz, rnd() * 6.28, 0.3, 0.26, col(FALLEN[key]), 4); fallenN++; } }
+  }
   const genMs = performance.now() - t0;
 
   // ---- meshes ----
@@ -371,12 +459,12 @@ export function buildJungle(o) {
     group.add(m); return m;
   };
   const tGeo = treeGeo(), rGeo = rosGeo(), uGeo = tuftGeo();
-  const mTree = inst(tGeo, jmat('tree', grad, U, TREE_V, TREE_B, CUT('0.0, aShape.x + aShape.w * 0.5, 0.0', 'max(aShape.z, aShape.w * 0.5)')), CAP.tree, [['aShape', 4], ['aLeaf', 3], ['aFruit', 4], ['aTrunk', 3]]);
+  const mTree = inst(tGeo, jmat('tree', grad, U, TREE_V, TREE_B, CUT('0.0, aShape.x + aShape.w * 0.5, 0.0', 'max(aShape.z, aShape.w * 0.5)')), CAP.tree, [['aShape', 4], ['aLeaf', 3], ['aFruit', 4], ['aTrunk', 3], ['aKind', 1]]);
   const mRos = inst(rGeo, jmat('ros', grad, U, TREE_V, ROS_B, CUT('0.0, aShape.x + aShape.z * 0.4, 0.0', 'aShape.z * 0.8'), THREE.DoubleSide), CAP.ros, [['aShape', 4], ['aLeaf', 3], ['aFruit', 4], ['aTrunk', 3]]);
   const mTuft = inst(uGeo, jmat('tuft', grad, U, TUFT_V, TUFT_B, CUT('0.0, aShape.x * 0.5, 0.0', 'aShape.x * 0.35'), THREE.DoubleSide), CAP.tuft, [['aShape', 4], ['aLeaf', 3], ['aTip', 3]]);
-  const mImp = inst(new THREE.OctahedronGeometry(1, 0), new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: grad }), CAP.imp, []);
-  mImp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP.imp * 3), 3); mImp.instanceColor.setUsage(THREE.DynamicDrawUsage);
-  const mBits = inst(new THREE.CircleGeometry(0.5, 6).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), CAP.bits, []);
+  const iGeo = impGeo(); const mImp = inst(iGeo, new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: grad }), CAP.imp, []);
+  mImp.material.side = THREE.DoubleSide; mImp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP.imp * 3), 3); mImp.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  const mBits = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2) /* v0.14: 2-tri litter/shell quad */, new THREE.MeshLambertMaterial({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), CAP.bits, []);
   mBits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP.bits * 3), 3); mBits.instanceColor.setUsage(THREE.DynamicDrawUsage);
 
   // ---- seabirds: koaʻe kea (white tropicbird, long streamers) and ʻiwa (great frigatebird) circling the cliffs ----
@@ -426,9 +514,10 @@ export function buildJungle(o) {
   const writeMat = (arr, o, x, y, z, yaw, sx = 1, sy = 1, sz = 1) => { const c = Math.cos(yaw), s = Math.sin(yaw);
     arr[o] = c * sx; arr[o + 1] = 0; arr[o + 2] = -s * sx; arr[o + 3] = 0; arr[o + 4] = 0; arr[o + 5] = sy; arr[o + 6] = 0; arr[o + 7] = 0;
     arr[o + 8] = s * sz; arr[o + 9] = 0; arr[o + 10] = c * sz; arr[o + 11] = 0; arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1; };
+  const IMP_T = iGeo.attributes.position.count / 3, BIT_T = (mBits.geometry.index ? mBits.geometry.index.count : mBits.geometry.attributes.position.count) / 3;
   const TT = { tree: tGeo.attributes.position.count / 3, ros: rGeo.attributes.position.count / 3, tuft: uGeo.attributes.position.count / 3 };
   const drawn = { tree: 0, ros: 0, tuft: 0, imp: 0, bits: 0, birds: 0 };
-  function fillShaped(mesh, ly, list, cap, extra) { // tree/ros: aShape(4) aLeaf(3) aFruit(4) aTrunk(3); tuft: aShape aLeaf aTip
+  function fillShaped(mesh, ly, list, cap, extra) { // tree/ros: aShape(4) aLeaf(3) aFruit(4) aTrunk(3) [tree: aKind]; tuft: aShape aLeaf aTip
     const n = Math.min(cap, list.length), M = mesh.instanceMatrix.array, g = mesh.geometry.attributes, d = ly.d, st = ly.stride;
     for (let q = 0; q < n; q++) {
       const k = list[q] % 1048576, b = k * st;
@@ -436,7 +525,7 @@ export function buildJungle(o) {
       for (let c = 0; c < 4; c++) g.aShape.array[q * 4 + c] = d[b + 4 + c];
       for (let c = 0; c < 3; c++) g.aLeaf.array[q * 3 + c] = d[b + 8 + c];
       if (extra === 'tuft') { for (let c = 0; c < 3; c++) g.aTip.array[q * 3 + c] = d[b + 11 + c]; }
-      else { for (let c = 0; c < 4; c++) g.aFruit.array[q * 4 + c] = d[b + 11 + c]; for (let c = 0; c < 3; c++) g.aTrunk.array[q * 3 + c] = d[b + 15 + c]; }
+      else { for (let c = 0; c < 4; c++) g.aFruit.array[q * 4 + c] = d[b + 11 + c]; for (let c = 0; c < 3; c++) g.aTrunk.array[q * 3 + c] = d[b + 15 + c]; if (g.aKind) g.aKind.array[q] = d[b + 18]; }
     }
     mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true;
     for (const a of Object.values(g)) if (a.isInstancedBufferAttribute) a.needsUpdate = true;
@@ -448,21 +537,22 @@ export function buildJungle(o) {
     camera.getWorldDirection(fwd); let fx = fwd.x, fz = fwd.z; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     const cx = camera.position.x, cz = camera.position.z;
     const halfV = camera.fov * Math.PI / 360, halfH = Math.atan(Math.tan(halfV) * camera.aspect), cosA = Math.cos(Math.min(1.45, halfH + 0.5 + Math.max(0, -fwd.y) * 0.6));
-    const ks = Math.min(1, TRI_BUDGET / TRI_BASE), cT = Math.ceil(CAP.tree * ks), cR = Math.ceil(CAP.ros * ks), cU = Math.ceil(CAP.tuft * ks); // a smaller share shrinks the near shell too, nearest first
+    const ks = Math.min(1, TRI_BUDGET / TRI_BASE) * (high ? 1 : 0.8), cT = Math.ceil(CAP.tree * ks), cR = Math.ceil(CAP.ros * ks), cU = Math.ceil(CAP.tuft * ks); // a smaller share shrinks the near shell too, nearest first
     const tl = gather('tree', cx, cz, fx, fz, cosA, RAD.imp, 16);
     drawn.tree = fillShaped(mTree, L.tree, tl.subarray(0, Math.min(tl.length, cT)).filter((v) => v / 1048576 < RAD.tree * RAD.tree), cT, 'tree');
     drawn.ros = fillShaped(mRos, L.ros, gather('ros', cx, cz, fx, fz, cosA, RAD.ros, 12), cR, 'ros');
     drawn.tuft = fillShaped(mTuft, L.tuft, gather('tuft', cx, cz, fx, fz, cosA, RAD.tuft, 8), cU, 'tuft');
     const bl = gather('bits', cx, cz, fx, fz, cosA, RAD.bits, 8), BM = mBits.instanceMatrix.array, BC = mBits.instanceColor.array, bd = L.bits.d; let m = 0;
-    for (let q = 0; q < bl.length && m < CAP.bits; q++) { const k = bl[q] % 1048576, b = k * 12; const lift = bd[b + 9] === 0 ? 0.1 : 0.06;
+    let lit = 0; const litCap = high ? 260 : 110; // v0.14: fallen leaves/fruit are capped so the far impostor canopy keeps its triangles
+    for (let q = 0; q < bl.length && m < CAP.bits; q++) { const k = bl[q] % 1048576, b = k * 12; if (bd[b + 9] > 2 && (!high || ++lit > litCap)) continue; const lift = bd[b + 9] === 0 ? 0.1 : 0.06;
       writeMat(BM, m * 16, bd[b], bd[b + 1] + lift, bd[b + 2], bd[b + 3], bd[b + 4], 1, bd[b + 5]); BC[m * 3] = bd[b + 6]; BC[m * 3 + 1] = bd[b + 7]; BC[m * 3 + 2] = bd[b + 8]; m++; }
-    mBits.count = m; mBits.visible = m > 0; mBits.instanceMatrix.needsUpdate = true; mBits.instanceColor.needsUpdate = true; drawn.bits = m;
-    const usedTris = drawn.tree * TT.tree + drawn.ros * TT.ros + drawn.tuft * TT.tuft + drawn.bits * 6 + birds.length * 5, impCap = Math.max(0, Math.min(CAP.imp, Math.floor((TRI_BUDGET - usedTris) / 8)));
+    mBits.count = m; mBits.visible = bitsOn && m > 0; /* v0.14: the phone governor may hide ground bits first to free a call for birds */ mBits.instanceMatrix.needsUpdate = true; mBits.instanceColor.needsUpdate = true; drawn.bits = m;
+    const usedTris = drawn.tree * TT.tree + drawn.ros * TT.ros + drawn.tuft * TT.tuft + drawn.bits * BIT_T + birds.length * 5, impCap = Math.max(0, Math.min(CAP.imp, Math.max(Math.floor((TRI_BUDGET - usedTris) / IMP_T), usedTris + TRI_BUDGET * 0.25 <= TRI_BUDGET ? Math.floor(TRI_BUDGET * 0.25 / IMP_T) : 0))); // v0.14: keep a quarter of the share for the far canopy
     // far trees: octahedron impostors in the crown's size and colour
     const M = mImp.instanceMatrix.array, IC = mImp.instanceColor.array, d = L.tree.d; let n = 0;
     for (let q = drawn.tree; q < tl.length && n < impCap; q++) {
       const k = tl[q] % 1048576, b = k * 20, cW = d[b + 6], cH = d[b + 7], tH = d[b + 4];
-      writeMat(M, n * 16, d[b], d[b + 1] + tH + cH * 0.45, d[b + 2], d[b + 3], cW * 0.95, cH * 0.6 + tH * 0.3, cW * 0.95);
+      writeMat(M, n * 16, d[b], d[b + 1] + tH + cH * 0.45, d[b + 2], d[b + 3], cW * 0.62, (cH * 0.6 + tH * 0.3) * 1.15, cW * 0.62);
       IC[n * 3] = d[b + 8] * 0.85; IC[n * 3 + 1] = d[b + 9] * 0.85; IC[n * 3 + 2] = d[b + 10] * 0.85; n++;
     }
     mImp.count = n; mImp.visible = n > 0; mImp.instanceMatrix.needsUpdate = true; mImp.instanceColor.needsUpdate = true; drawn.imp = n;
@@ -509,7 +599,7 @@ export function buildJungle(o) {
       for (let i = bi - r; i <= bi + r; i++) for (let j = bj - r; j <= bj + r; j++) { const lst = ly.bins.get(i * 4096 + j); if (lst) for (const k of lst) fn(k); } };
     near(L.tree, 12, (k) => { const b = k * 20, d = L.tree.d; if (d[b + 18] !== KI.mango || !d[b + 19]) return;
       if (Math.hypot(d[b] - px, d[b + 2] - pz) < Math.max(2.6, d[b + 6] * 0.55)) { d[b + 19] = 0; const u = col(SPECIES.mango.unripe); d[b + 11] = u.r; d[b + 12] = u.g; d[b + 13] = u.b; regrow.push({ k, at: t + 120 }); picked.mango++; dirty = true; out.push({ kind: 'mango', food: 22 }); } });
-    near(L.bits, 3, (k) => { const b = k * 12, d = L.bits.d; if (!d[b + 10] || d[b + 9] === 0) return;
+    near(L.bits, 3, (k) => { const b = k * 12, d = L.bits.d; if (!d[b + 10] || d[b + 9] === 0 || d[b + 9] > 2) return;
       const r = d[b + 9] === 1 ? 1.4 : 1.1; if (Math.hypot(d[b] - px, d[b + 2] - pz) > r) return;
       d[b + 10] = 0; dirty = true;
       if (d[b + 9] === 1) { d[b + 11] = t + 180; picked.javaplum++; out.push({ kind: 'javaplum', food: 6 }); } else { d[b + 11] = 1e12; picked.shells++; let sk = 'puka', sd = 1e9; for (const sh of shellList) { const q = Math.hypot(sh.x - d[b], sh.z - d[b + 2]); if (q < sd) { sd = q; sk = sh.kind; } } out.push({ kind: 'shell', food: 0, shell: sk }); } }); // v0.13.2: the shell's kind, for the journal
@@ -559,9 +649,10 @@ export function buildJungle(o) {
   const stats = () => ({
     instances: { tree: L.tree.n, ros: L.ros.n, tuft: L.tuft.n, bits: L.bits.n, birds: birds.length },
     drawn: { ...drawn },
-    tris: { tree: drawn.tree * tGeo.attributes.position.count / 3, ros: drawn.ros * rGeo.attributes.position.count / 3, tuft: drawn.tuft * uGeo.attributes.position.count / 3, imp: drawn.imp * 8, bits: drawn.bits * 6, birds: drawn.birds * 5 },
-    perInstanceTris: { tree: tGeo.attributes.position.count / 3, ros: rGeo.attributes.position.count / 3, tuft: uGeo.attributes.position.count / 3, imp: 8, bits: 6, birds: 5 },
+    tris: { tree: drawn.tree * tGeo.attributes.position.count / 3, ros: drawn.ros * rGeo.attributes.position.count / 3, tuft: drawn.tuft * uGeo.attributes.position.count / 3, imp: drawn.imp * IMP_T, bits: drawn.bits * BIT_T, birds: drawn.birds * 5 },
+    perInstanceTris: { tree: tGeo.attributes.position.count / 3, ros: rGeo.attributes.position.count / 3, tuft: uGeo.attributes.position.count / 3, imp: IMP_T, bits: BIT_T, birds: 5 },
     caps: { ...CAP }, triBudget: TRI_BUDGET, counts: { ...counts }, byLC: JSON.parse(JSON.stringify(byLC)), landcover: !!LCD, ndvi: !!(LCD && LCD.hasNdvi), byHab: JSON.parse(JSON.stringify(byHab)), bands: bands.map(({ band, tried, placed }) => ({ band, tried, placed, ratio: tried ? placed / tried : 0 })),
+    understory: { ...understory }, plumeria: plumeriaN, litter: { leaves: leafN, fruit: fallenN },
     shells: { total: shellN, kinds: { ...shellCounts }, list: shellList }, birds: birds.map((b) => b.kind), genMs: Math.round(genMs), hDry, picked: { ...picked },
   });
   // positions of placed instances of one species (for habitat tests)
@@ -577,9 +668,10 @@ export function buildJungle(o) {
   const fallenPlums = () => { const out = []; for (let k = 0; k < L.bits.n; k++) { const b = k * 12; if (L.bits.d[b + 9] === 1 && L.bits.d[b + 10]) out.push({ x: L.bits.d[b], z: L.bits.d[b + 2] }); } return out; };
   group.userData.player = U.uPlayer.value;
   const setBirds = (v) => { birdsOn = v; mBird.visible = v && mBird.count > 0; };
+  let bitsOn = true; const setBits = (v) => { bitsOn = v; mBits.visible = v && mBits.count > 0; };
   const setTriBudget = (n) => { const v = Math.min(TRI_BASE, Math.max(0, n)); if (v !== TRI_BUDGET) { TRI_BUDGET = v; dirty = true; } return TRI_BUDGET; };
   const lcAt = (x, z) => (LCD ? { code: LCD.code(x, z), group: LCD.group(x, z), ndvi: LCD.ndvi(x, z) } : null);
   // every placed plant as [x, z, speciesIndex] (receipts: top-down density map)
   const allPlants = () => { const out = []; for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18; for (let k = 0; k < ly.n; k++) { const b = k * ly.stride; out.push([Math.round(ly.d[b]), Math.round(ly.d[b + 2]), ly.d[b + ki]]); } } return out; };
-  return { brushHit, brushSpots, fruitTrees, plantName: (k) => (SPECIES[k] ? SPECIES[k].name : k), plantsNear, birdPos: () => birds.map((B) => ({ kind: B.kind, x: B.x + Math.cos(B.a) * B.r, y: B.y + Math.sin(B.a * 0.7) * 3, z: B.z + Math.sin(B.a) * B.r })), fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  return { brushHit, brushSpots, fruitTrees, plantName: (k) => (SPECIES[k] ? SPECIES[k].name : k), plantsNear, birdPos: () => birds.map((B) => ({ kind: B.kind, x: B.x + Math.cos(B.a) * B.r, y: B.y + Math.sin(B.a * 0.7) * 3, z: B.z + Math.sin(B.a) * B.r })), fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, setBits, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
 }

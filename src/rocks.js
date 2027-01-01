@@ -52,8 +52,8 @@ function rockMaterial(gradientMap, uTime) {
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); // faceted rock')
       .replace('#include <color_fragment>', `#include <color_fragment>
   { vec3 fn = normalize(cross(dFdx(vWP), dFdy(vWP))); if (dot(fn, cameraPosition - vWP) < 0.0) fn = -fn;
-    float moss = smoothstep(0.3, 0.7, fn.y) * vMoss * (0.75 + 0.25 * sin(vWP.x * 3.1 + vWP.z * 2.3));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.36, 0.1), clamp(moss, 0.0, 1.0));
+    float moss = smoothstep(0.05, 0.6, fn.y) * min(1.0, vMoss * 1.25 + 0.12) * (0.7 + 0.3 * sin(vWP.x * 3.1 + vWP.z * 2.3)) * (0.8 + 0.2 * sin(vWP.x * 7.7 - vWP.z * 5.3)); // v0.14: thicker moss caps
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.42, 0.12), clamp(moss * 1.1, 0.0, 1.0));
     float wet = vWetY > -500.0 ? 1.0 - smoothstep(vWetY + 0.02, vWetY + 0.5, vWP.y) : 0.0;
     diffuseColor.rgb *= 1.0 - 0.5 * wet; diffuseColor.rgb *= mix(vec3(1.0), vec3(0.85, 0.93, 1.0), wet); }`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>

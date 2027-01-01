@@ -271,6 +271,23 @@ export function makeTerrainMaterial(river) {
         col = mix(col, col*vec3(0.85,0.86,0.82), wet*sand);
         float foam = smoothstep(0.35, 0.05, abs(h - 0.12 - 0.12*sin(uTime*1.3 + vW.x*0.08)));
         col = mix(col, vec3(0.97,1.0,1.0), foam*0.9);
+        // v0.14 canopy shell: distant vegetated slopes read as lumpy tree canopy (procedural, no extra draw call)
+        {
+          float dcam = length(vW - cameraPosition);
+          float farc = smoothstep(45.0, 150.0, dcam);
+          float veg = (1.0 - rock * 0.85) * (1.0 - sand) * smoothstep(1.2, 3.5, h);
+          vec2 q = vW.xz;
+          float c1 = sin(q.x * 0.21 + sin(q.y * 0.17) * 1.7) * sin(q.y * 0.19 + sin(q.x * 0.13) * 1.3);
+          float c2 = sin(q.x * 0.53 + 1.3) * sin(q.y * 0.47 + 0.7);
+          float c3 = sin((q.x + q.y) * 0.9) * sin((q.x - q.y) * 0.8 + 2.0);
+          float lump = c1 * 0.55 + c2 * 0.3 + c3 * 0.15;
+          float crown = smoothstep(-0.35, 0.45, lump);
+          vec3 canL = mix(vec3(0.20,0.46,0.16), vec3(0.36,0.60,0.22), crown);
+          vec3 canS = mix(vec3(0.06,0.20,0.12), vec3(0.14,0.34,0.16), crown);
+          canL *= 0.92 + 0.16 * sin(q.x * 0.07 + q.y * 0.05);
+          vec3 can = mix(canS, canL, lit);
+          col = mix(col, can, farc * veg * 0.82);
+        }
         // aerial perspective
         float dist = length(vW - cameraPosition);
         float f = 1.0 - exp(-pow(uFogD*dist, 2.0));
