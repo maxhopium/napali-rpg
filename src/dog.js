@@ -59,6 +59,8 @@ export class Dog {
     this.tail = sp('tailTip', { dir: [0, 0.8, -0.6], len: 0.08, k: 70, c: 5, max: 0.8 });
   }
   place(x, z) { this.pos.set(x, this.ground(x, z), z); this.v = 0; this.progress = { d: 0, t: 0 }; }
+  // v0.16 the breeze flicks the ears
+  wind(dt, t, w) { const a = 2.6 * w * dt; this.ears.forEach((s, i) => { const ph = t * 3.1 + i * 2.2; s.kick(a * (0.8 + 0.7 * Math.sin(ph)), 0, a * 0.5 * Math.cos(ph * 1.4)); }); }
   teleportNear(h) {
     const fx = Math.sin(h.facing), fz = Math.cos(h.facing);
     for (const [b, s] of [[3, 0.8], [3, -0.8], [2, 1.5], [1.5, -1.5], [0.5, 1.2]]) {

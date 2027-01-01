@@ -167,6 +167,10 @@ export class HeroAnim {
   cancel() { this.emote = null; this.pending = null; }
   land(impact) { this.landT = 0.42; this.landAmp = Math.min(1, 0.45 + impact * 0.08); this.kickHair(0.5 + Math.min(1, impact * 0.08)); }
   crouch() { this.crouchT = 0.28; }
+  // v0.16 constant breeze: the shirt hem and the hair springs lean and flutter with the wind (w ~ 0.3-1.7 gusts)
+  wind(dt, t, w) { const a = 1.6 * w * dt;
+    for (let i = 4; i < this.springs.length; i++) { const s = this.springs[i], ph = t * 2.3 + i * 1.7;
+      s.kick(a * (0.9 + 0.6 * Math.sin(ph)), a * 0.15 * Math.sin(ph * 1.7), a * 0.45 * Math.cos(ph * 0.8)); } }
   kickHair(a) { for (const s of this.hair) s.kick((Math.random() - 0.5) * a, a * (0.8 + Math.random() * 0.6), -a * 0.5 * Math.random()); }
   hairOffset() { let m = 0; for (const s of this.hair) if (s.p) { const q = new THREE.Vector3(); s.bone.getWorldPosition(q); m = Math.max(m, s.v.length()); } return m; }
 

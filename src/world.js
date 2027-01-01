@@ -298,6 +298,14 @@ export function makeTerrainMaterial(river) {
 }
 
 // ---------- Cel-shaded tree clumps (instanced) ----------
+// v0.16 cel shading for the hero and the dog: two flat bands (lit / shade), the ink outline does the rest
+export function makeCelGradient() {
+  const data = new Uint8Array([150, 150, 150, 255, 255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 2, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter; tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
 export function makeToonGradient() {
   const data = new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 255, 255, 255, 255]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
@@ -374,86 +382,87 @@ const GLSL_NOISE = /* glsl */ `
   float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<4;i++){ s+=a*vnoise(p); p*=2.07; a*=0.5; } return s; }
 `;
 
-// ---------- Sky dome: strong vertical gradient + sun glow ----------
+// ---------- Sky dome (v0.16 anime summer): deep sapphire gradient, sun glow, and towering cumulonimbus with glowing lit edges ----------
+// The clouds live in the dome's own shader (no extra draw calls on phones). They sit in azimuth/elevation space: seven towers
+// built from stacked puffs with a billowy noise edge, a low cumulus bank on the horizon and faint high streaks.
+export const SKY_TOWERS = [[0.05, 0.46, 0.84], [0.92, 0.36, 0.62], [1.72, 0.48, 0.78], [2.62, 0.37, 0.60], [-2.72, 0.44, 0.74], [-1.82, 0.38, 0.66], [-0.92, 0.42, 0.80]];
 export function buildSky() {
+  const T = SKY_TOWERS.map((t) => 'vec3(' + t.map((v) => v.toFixed(3)).join(',') + ')').join(',');
   const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, depthTest: false,
-    uniforms: { uSun: { value: SUN } },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position);
-      vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`,
-    fragmentShader: `uniform vec3 uSun; varying vec3 vDir;
-      void main(){
-        vec3 d = normalize(vDir); float y = d.y;
-        vec3 warm = vec3(0.97,0.96,0.89), cyan = vec3(0.70,0.91,0.96), mid = vec3(0.27,0.60,0.93), top = vec3(0.07,0.25,0.72);
-        vec3 c = mix(warm, cyan, smoothstep(-0.02, 0.05, y));
-        c = mix(c, mid, smoothstep(0.04, 0.22, y));
-        c = mix(c, top, smoothstep(0.18, 0.6, y));
-        float s = max(dot(d, uSun), 0.0);
-        c += vec3(1.0,0.93,0.75) * (pow(s, 12.0)*0.25 + pow(s, 90.0)*0.5);
-        c = mix(c, vec3(1.0), smoothstep(0.9985, 0.9992, s));
-        gl_FragColor = vec4(c,1.0);
-      }`,
+    side: THREE.BackSide, depthWrite: false, depthTest: true, depthFunc: THREE.LessEqualDepth,
+    uniforms: { uSun: { value: SUN }, uCloud: { value: 1 }, uCLit: { value: new THREE.Color(1.0, 1.0, 0.99) }, uCShade: { value: new THREE.Color(0.52, 0.64, 0.88) },
+      uCMask: { value: 0 }, uTime: { value: 0 }, uCDark: { value: 0 } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position);\n      vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
+    fragmentShader: GLSL_NOISE + 'uniform vec3 uSun; uniform float uCloud, uCMask, uTime, uCDark; uniform vec3 uCLit, uCShade; varying vec3 vDir;\n' +
+      'const vec3 TW[7] = vec3[7](' + T + ');\n' +
+      'float wrapA(float a){ return mod(a + 3.14159265, 6.2831853) - 3.14159265; }\n' +
+      // signed field (>0 inside) + the centre/radius of the puff that wins, for shading
+      'float cloudField(float az, float el, out vec3 best){ float v = -1.0; best = vec3(0.0, 0.0, 1.0);\n' +
+      '  float ce = cos(el);\n' +
+      '  for (int i = 0; i < 7; i++){ vec3 t = TW[i]; float dx = wrapA(az - t.x - uTime * 0.0015) * ce; if (abs(dx) > t.y * 1.9) continue;\n' +
+      '    for (int j = 0; j < 7; j++){ float fj = float(j) / 6.0;\n' +
+      '      float r = t.y * mix(0.70, 0.46, fj) * (1.0 + 0.22 * sin(float(i) * 3.7 + fj * 7.0));\n' +
+      '      vec2 c = vec2((sin(float(i) * 1.9 + fj * 9.3)) * t.y * 0.42, mix(0.03, t.z - r * 0.85, fj));\n' +
+      '      float q = r - length(vec2(dx - c.x, (el - c.y) * 1.08));\n' +
+      '      if (q > v){ v = q; best = vec3((dx - c.x) / r, (el - c.y) * 1.08 / r, r); } }\n' +
+      '    // a broad flat base skirt\n' +
+      '    float sk = min(t.y * 0.95 - abs(dx), 0.09 - el) ; if (sk > v){ v = sk; best = vec3(dx / t.y * 0.6, -0.55, t.y); } }\n' +
+      '  // low cumulus bank along the whole horizon\n' +
+      '  float bank = 0.055 + 0.05 * vnoise(vec2(az * 3.0, 1.7)) - el; if (bank > v){ v = bank; best = vec3(0.0, -0.3, 0.12); }\n' +
+      '  return v; }\n' +
+      'void main(){\n' +
+      '        vec3 d = normalize(vDir); float y = d.y;\n' +
+      '        vec3 warm = vec3(0.86,0.95,1.0), cyan = vec3(0.50,0.80,0.99), mid = vec3(0.13,0.47,0.95), top = vec3(0.02,0.18,0.68);\n' +
+      '        vec3 c = mix(warm, cyan, smoothstep(-0.02, 0.06, y));\n' +
+      '        c = mix(c, mid, smoothstep(0.05, 0.28, y));\n' +
+      '        c = mix(c, top, smoothstep(0.24, 0.8, y));\n' +
+      '        vec3 base = c;\n' +
+      '        float s = max(dot(d, uSun), 0.0);\n' +
+      '        c += vec3(1.0,0.93,0.75) * (pow(s, 12.0)*0.25 + pow(s, 90.0)*0.5);\n' +
+      '        c = mix(c, vec3(1.0), smoothstep(0.9985, 0.9992, s));\n' +
+      '        float cA = 0.0;\n' +
+      '        if (y > -0.03 && uCloud > 0.01) {\n' +
+      '          float el = asin(clamp(y, -1.0, 1.0)), az = atan(d.x, d.z);\n' +
+      '          vec2 nq = vec2(d.x + y * 0.37, d.z - y * 0.61);\n' +
+      '          vec3 pb; float v = cloudField(az, el, pb);\n' +
+      '          float big = fbm(nq * 7.0 + uTime * 0.004) - 0.5, small = fbm(nq * 21.0 + 5.0) - 0.5;\n' +
+      '          v += big * 0.09 + small * 0.02;\n' +
+      '          cA = smoothstep(0.0, 0.006, v) * uCloud * smoothstep(-0.03, 0.01, y);\n' +
+      '          if (cA > 0.001) {\n' +
+      '            vec2 n2 = pb.xy + vec2(big * 1.1 + small * 0.6, big * 1.3);\n' +
+      '            float nz = sqrt(max(0.0, 1.0 - min(dot(n2, n2), 1.0)));\n' +
+      '            float saz = atan(uSun.x, uSun.z), sel = asin(clamp(uSun.y, -1.0, 1.0)), dsa = wrapA(saz - az);\n' +
+      '            vec3 L = normalize(vec3(sin(dsa) * cos(sel), sin(sel) + 0.35, -cos(dsa) * cos(sel) * 0.6));\n' +
+      '            vec3 N = normalize(vec3(n2, nz * 0.9));\n' +
+      '            float lit = clamp(dot(N, L) * 0.85 + 0.38, 0.0, 1.0);\n' +
+      '            lit = mix(lit, smoothstep(0.25, 0.7, lit), 0.35); // v0.16: softer painted terminator (no hard cut between puffs)\n' +
+      '            float hgt = smoothstep(0.0, 0.45, el);\n' +
+      '            vec3 col = mix(uCShade * mix(0.82, 1.0, hgt), uCLit, lit);\n' +
+      '            col *= 0.93 + 0.07 * smoothstep(-0.2, 0.2, small * 4.0 + big);\n' +
+      '            float edge = 1.0 - smoothstep(0.0, 0.028, v);\n' +
+      '            float back = pow(max(dot(d, uSun), 0.0), 6.0);\n' +
+      '            col += uCLit * edge * (0.28 + 0.9 * back) * (0.6 + 0.4 * lit);\n' +
+      '            col = mix(col, base, 0.22 * (1.0 - smoothstep(0.0, 0.12, el)));\n' +
+      '            col = mix(col, col * vec3(0.32, 0.34, 0.42), uCDark);\n' +
+      '            c = mix(c, col, cA);\n' +
+      '          }\n' +
+      '          float cir = smoothstep(0.62, 0.9, fbm(vec2(nq.x * 2.5, nq.y * 9.0) + 3.0)) * smoothstep(0.35, 0.7, y) * 0.35 * uCloud * (1.0 - cA);\n' +
+      '          c = mix(c, uCLit, cir);\n' +
+      '        }\n' +
+      '        if (uCMask > 0.5) { gl_FragColor = vec4(cA, y, 0.0, 1.0); return; }\n' +
+      '        gl_FragColor = vec4(c,1.0);\n' +
+      '      }',
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), mat);
-  mesh.renderOrder = -10; mesh.frustumCulled = false;
+  // v0.16: drawn after the opaque world with a depth test, so only the visible sky pixels pay for the clouds
+  mesh.renderOrder = 50; mesh.frustumCulled = false; mesh.name = 'sky';
   return mesh;
 }
 
-// ---------- Anime cumulus: crisp outer edge, soft interior shading ----------
-export function buildClouds(seed = 3) {
-  const n = makeNoise(seed);
-  const group = new THREE.Group();
-  const geo = new THREE.PlaneGeometry(2, 1);
-  const specs = [];
-  for (let i = 0; i < 13; i++) {
-    const ang = (i / 13) * Math.PI * 2 + n.rnd() * 0.4;
-    const big = i % 4 === 0;
-    specs.push({ ang, r: 5200 + n.rnd() * 2800, y: (big ? 680 : 920) + n.rnd() * 1040, w: (big ? 3600 : 1680) + n.rnd() * 1520, tall: big ? 0.75 : 0.5 });
-  }
-  // a towering one over the sea, in the default view
-  specs.push({ ang: 0.08, r: 6000, y: 920, w: 4600, tall: 0.8 });
-  specs.push({ ang: -0.55, r: 4800, y: 1440, w: 2240, tall: 0.5 });
-  for (const [i, sp] of specs.entries()) {
-    const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false,
-      uniforms: { uSeed: { value: i * 1.37 + 0.3 }, uTall: { value: sp.tall }, uSunX: { value: -0.4 } },
-      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: GLSL_NOISE + `
-        uniform float uSeed; uniform float uTall; uniform float uSunX; varying vec2 vUv;
-        float h1(float x){ return fract(sin(x*91.17 + uSeed*13.7)*43758.5453); }
-        void main(){
-          vec2 uv = vec2(vUv.x*2.0-1.0, vUv.y*2.0-1.0); uv.x *= 2.0;      // x in [-2,2], y in [-1,1]
-          float best = -9.0; vec2 bc = vec2(0.0); float br = 1.0;
-          for (int i=0;i<8;i++){
-            float fi = float(i);
-            float t = fi/7.0;
-            float r = mix(0.28, 0.62, h1(fi*3.1)) * (1.0 + uTall*1.1*(1.0 - abs(t-0.5)*2.0));
-            vec2 c = vec2(mix(-1.55, 1.55, t) + (h1(fi*7.7)-0.5)*0.35, -0.62 + r*0.75 + (h1(fi*5.3)-0.5)*0.12);
-            float v = r - length((uv - c)*vec2(1.0, 1.08));
-            if (v > best){ best = v; bc = c; br = r; }
-          }
-          float nn = fbm(uv*2.6 + uSeed*9.0) - 0.5;
-          best += nn*0.10;
-          best = min(best, (uv.y + 0.72)*0.9);            // flat-ish base
-          float a = smoothstep(0.0, 0.012, best);            // crisp painted edge
-          if (a < 0.01) discard;
-          vec2 ln = (uv - bc) / br;
-          float up = ln.y*0.85 + ln.x*uSunX*0.45 + nn*0.9 + 0.3;
-          float lit = 0.45*smoothstep(-0.7, 0.3, up) + 0.55*smoothstep(-0.22, -0.08, up);   // soft gradient + painted terminator
-          vec3 shade = vec3(0.68,0.78,0.94), lite = vec3(1.0,1.0,0.98);
-          vec3 col = mix(shade, lite, lit);
-          col = mix(col*vec3(0.86,0.9,0.98), col, smoothstep(-0.75, -0.25, uv.y));
-          col += vec3(0.05,0.05,0.04) * smoothstep(0.05, 0.0, best) * lit;   // bright rim on lit side
-          gl_FragColor = vec4(col, a);
-        }`,
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.scale.set(sp.w, sp.w * 0.5, 1);
-    m.position.set(Math.sin(sp.ang) * sp.r, sp.y, Math.cos(sp.ang) * sp.r);
-    m.renderOrder = -5;
-    group.add(m);
-  }
-  group.userData.face = (cam) => { for (const c of group.children) { c.quaternion.copy(cam.quaternion); } };
+// v0.16: the billboard cumulus moved into the sky dome shader; this keeps the old handle (an empty group) for callers
+export function buildClouds() {
+  const group = new THREE.Group(); group.name = 'clouds';
+  group.userData.face = () => {};
   return group;
 }
 
@@ -495,7 +504,7 @@ export function buildSea(ground, bounds = BOUNDS) {
         vec3 R = reflect(-V, N);
         float sd = max(dot(R, uSun), 0.0);
         // colour: shallow turquoise -> teal -> deep blue, then horizon haze
-        vec3 shallow = vec3(0.30,0.86,0.80), teal = vec3(0.06,0.62,0.66), deep = vec3(0.05,0.38,0.62);
+        vec3 shallow = vec3(0.22,0.88,0.86), teal = vec3(0.03,0.58,0.78), deep = vec3(0.02,0.24,0.66); // v0.16 sapphire
         vec3 col = mix(shallow, teal, smoothstep(0.3, 3.5, depth));
         col = mix(col, deep, smoothstep(6.0, 22.0, depth) * 0.75 + smoothstep(500.0, 3000.0, dist)*0.25);
         // anime wave streaks: hard-edged lighter patches

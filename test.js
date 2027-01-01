@@ -1462,6 +1462,116 @@ const info = (page) => page.evaluate(() => ({ calls: window.__game.stats.calls, 
     ok(Dd.log.length === 0, 'v0.15 desktop opening: 0 console errors' + (Dd.log.length ? ' -> ' + Dd.log.join(' | ') : ''));
     await Dd.ctx.close();
   }
+  console.log('v0.16 visual overhaul part 1: anime-summer grade, cumulonimbus sky, bloom, tiers, wind, flocks, text fit, discovery, daylight onboarding');
+  {
+    const mk = async (w, h, q, mobile = false, pre = null, dpr = 1) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, hasTouch: mobile, isMobile: mobile });
+      if (pre) await ctx.addInitScript(pre);
+      const page = await ctx.newPage(); const log = [];
+      page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') log.push(m.type() + ': ' + m.text()); }); page.on('pageerror', (e) => log.push('pageerror: ' + e.message));
+      await page.goto(BASE + q); await page.waitForFunction(() => window.__game && window.__game.stats.frames > 0, null, { timeout: 120000 });
+      return { ctx, page, log };
+    };
+    // --- tiers: auto pick, URL override, saved override, title button
+    const Ta = await mk(390, 844, '?terrain=dem&intro=0&reset=1&manual=1', true);
+    const ta = await Ta.page.evaluate(() => ({ tier: window.__game.tier, auto: window.__game.look.auto, q: window.__game.quality, post: window.__game.look.post, glow: !!window.__game.look.glow, fov: window.__game.look.fov }));
+    ok(ta.tier === 'low' && ta.auto && ta.q === 'low' && !ta.post && ta.glow, 'v0.16 tiers: a phone auto-picks the low tier (phone geometry, no post, cheap DOM sun glow), fov ' + ta.fov.toFixed(0) + '°');
+    await Ta.ctx.close();
+    const Tm = await mk(1280, 800, '?terrain=dem&intro=0&reset=1&manual=1', false, () => { try { localStorage.setItem('napali-rpg:tier', 'mid'); } catch (e) {} });
+    const tm = await Tm.page.evaluate(() => ({ tier: window.__game.tier, auto: window.__game.look.auto, why: window.__game.look.why, q: window.__game.quality, post: window.__game.look.post, glow: !!window.__game.look.glow }));
+    ok(tm.tier === 'mid' && !tm.auto && tm.why === 'saved' && tm.q === 'high' && !tm.post && tm.glow, 'v0.16 tiers: a saved choice overrides the auto pick (mid: desktop geometry, DOM glow, no post) ' + JSON.stringify(tm));
+    await Tm.ctx.close();
+    const Tt = await mk(1280, 800, '?quality=high&terrain=dem&manual=1', false);
+    const tt = await Tt.page.evaluate(() => { const b = document.getElementById('gfxbtn'); return { tier: window.__game.tier, post: window.__game.look.post, btn: b ? b.textContent : null, shown: b ? b.getBoundingClientRect().width > 0 : false }; });
+    ok(tt.tier === 'high' && tt.post && tt.shown && /Graphics: High/.test(tt.btn), 'v0.16 tiers: ?quality=high turns on the desktop post chain; the title screen has a Graphics button ("' + tt.btn + '")');
+    await Tt.ctx.close();
+    // --- budgets per tier at the four look views (40 drawn frames each, as in play)
+    const views = async (page) => page.evaluate(async () => { const g = window.__game, d = g.dem, tp = (k) => d.trailPoint(k), out = [];
+      let bk = 20, bh = -1; for (let k = 10; k < d.trailN * 0.3; k += 3) { const q = tp(k), hh = g.ground(q.x, q.z); if (hh > bh) { bh = hh; bk = k; } }
+      const V = [['falls', { x: d.falls.base.x, z: d.falls.base.z - 40 }, (P) => Math.atan2(d.falls.x - P.x, d.falls.z - P.z), -0.12],
+        ['canopy', tp(Math.round(d.trailN * 0.45)), (P) => { const q = tp(Math.round(d.trailN * 0.45) + 20); return Math.atan2(q.x - P.x, q.z - P.z); }, -0.2],
+        ['beach overlook', tp(bk), (P) => { const q = tp(0); return Math.atan2(q.x - P.x, q.z - P.z); }, 0.1],
+        ['sky', tp(bk), (P) => { const q = tp(0); return Math.atan2(q.x - P.x, q.z - P.z) + 2.2; }, -0.42]];
+      for (const [id, P, yf, pitch] of V) { g.teleport(P.x, P.z); const yaw = yf(P); let worst = { calls: 0, tris: 0 };
+        for (let i = 0; i < 40; i++) { g.cam.yaw = yaw; g.cam.pitch = pitch; g.advance(1 / 30, 1, true); if (i >= 30) { worst.calls = Math.max(worst.calls, g.stats.calls); worst.tris = Math.max(worst.tris, g.stats.triangles); } if (i % 10 === 0) await new Promise((r) => setTimeout(r, 30)); }
+        out.push({ id, calls: worst.calls, tris: Math.round(worst.tris) }); }
+      return out; });
+    const L = await mk(390, 844, '?quality=low&terrain=dem&intro=0&reset=1&manual=1&time=11', true, null, 2);
+    const lrows = await views(L.page);
+    const lx = await L.page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, pollen: window.__game.look.pollen, flocks: window.__game.look.flocks.visible, mist: window.__game.look.mist }));
+    ok(lrows.every((r) => r.calls <= 31 && r.tris <= 97000), 'v0.16 390 low budget with clouds, pollen, flocks and mist: ' + lrows.map((r) => r.id + ' ' + r.calls + '/' + r.tris).join(', ') + ' (≤31 calls, ≤97k tris)');
+    ok(lx.sw <= lx.iw && L.log.length === 0, 'v0.16 390 low: scrollWidth ' + lx.sw + ' <= ' + lx.iw + ', 0 console errors' + (L.log.length ? ' -> ' + L.log.join(' | ') : ''));
+    ok(lx.pollen.n <= 100 && lx.mist && lx.mist.n <= 12, 'v0.16 phone stays light: ' + lx.pollen.n + ' pollen/petal points, ' + lx.mist.n + ' mist puffs, flocks ' + (lx.flocks ? 'shown' : 'trimmed by the governor'));
+    // sky coverage: the signature cumulonimbus fill 50-70% of the upper sky
+    const cov = await L.page.evaluate(() => ({ a: window.__game.look.skyCoverage(3, 45), b: window.__game.look.skyCoverage(10, 50) }));
+    ok(cov.a >= 0.5 && cov.a <= 0.72 && cov.b >= 0.5 && cov.b <= 0.72, 'v0.16 sky: towering cumulonimbus cover ' + (cov.a * 100).toFixed(0) + '% of the sky 3–45° up and ' + (cov.b * 100).toFixed(0) + '% of 10–50° up (target 50–70%)');
+    // grade: full on a clear day, off at night (moody), desaturated under ?weather=storm
+    const gr = await L.page.evaluate(() => { const g = window.__game, a = g.alive; a.setHour(11); const day = g.look.grade; a.setHour(23); const night = g.look.grade; a.setHour(11); return { day, night }; });
+    ok(gr.day[3] === 1 && gr.day[0] > 1.2 && gr.night[3] === 0, 'v0.16 grade: clear day saturation ×' + gr.day[0].toFixed(2) + ', contrast ×' + gr.day[1].toFixed(2) + ', emerald shift ' + gr.day[2].toFixed(2) + '; night keeps its moody grade (amount ' + gr.night[3] + ')');
+    // phone sun glow: facing a low sun shows the DOM glow, no extra draw calls
+    const sg = await L.page.evaluate(() => { const g = window.__game, d = g.dem, a = g.alive; a.setHour(16.9); const P = d.trailPoint(Math.round(d.trailN * 0.1)); g.teleport(P.x, P.z);
+      const s = g.scene.children.find((o) => o.isDirectionalLight).position.clone().normalize(); let c0 = 0;
+      for (let i = 0; i < 20; i++) { g.cam.yaw = Math.atan2(s.x, s.z); g.cam.pitch = -Math.asin(s.y) * 0.9 - 0.05; g.advance(1 / 30, 1, true); if (i === 19) c0 = g.stats.calls; }
+      const r = { sun: g.look.sun, glow: g.look.glow, calls: c0 }; a.setHour(11); return r; });
+    ok(sg.sun.on && sg.glow && (sg.glow.shown || sg.sun.occ), 'v0.16 phone sun glow: facing the sun at 4:54 PM shows the cheap glow + flare (' + (sg.glow.shown ? 'shown, ' + sg.glow.vis.toFixed(2) : 'terrain hides the sun') + '), ' + sg.calls + ' calls');
+    // text fit at 390: the longest toast, objective, journal and hint lines wrap inside the screen, nothing clipped
+    const fit = await L.page.evaluate(async () => { const g = window.__game;
+      const long = '✨ To be continued… The smoke leads to friends up the trail.';
+      g.alive.toast(long); const chint = document.getElementById('chint'); chint.hidden = false; chint.classList.remove('fade'); chint.textContent = 'Tap Inspect while facing a plant or an animal to add it to your journal';
+      const obj = document.getElementById('objective'); obj.hidden = false; obj.innerHTML = '🌊 Careful! Rip currents. Stay out of the winter surf';
+      const jn = document.getElementById('journalnote'); jn.hidden = false; jn.textContent = '📖 New in the journal: ʻalae ʻula (Hawaiian gallinule) (42/99)';
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const m = (el) => { const r = el.getBoundingClientRect(); return { id: el.id, l: Math.round(r.left), r: Math.round(r.right), clip: el.scrollWidth > el.clientWidth + 1, lines: Math.round(r.height) }; };
+      const out = [m(document.getElementById('toast')), m(chint), m(obj), m(jn)]; const toastText = document.getElementById('toast').textContent;
+      obj.hidden = true; chint.hidden = true; jn.hidden = true; return { out, toastText, sw: document.documentElement.scrollWidth }; });
+    ok(fit.toastText.includes('To be continued') && fit.out.every((e) => e.l >= 0 && e.r <= 390 && !e.clip) && fit.sw <= 390, 'v0.16 text fit at 390: ' + fit.out.map((e) => '#' + e.id + ' ' + e.l + '–' + e.r + ' px' + (e.clip ? ' CLIPPED' : '')).join(', ') + ' (all inside 0–390, wrapped, none clipped)');
+    // discovery fix: a chicken 4.9 m from the player, centred on screen with the camera pulled back, is found in ~1 s
+    const dc = await L.page.evaluate(() => { const g = window.__game, a = g.alive, d = g.dem; delete a.seen.junglefowl; a.dwell = {};
+      a.setHour(11); const P = d.trailPoint(40); g.teleport(P.x, P.z); const ang = 0.7; const cx = P.x + Math.sin(ang) * 4.9, cz = P.z + Math.cos(ang) * 4.9;
+      const pin = () => { g.roosters.place(0, cx, cz); };
+      // looking away first: never found
+      for (let i = 0; i < 45; i++) { pin(); g.cam.yaw = ang + Math.PI; g.cam.pitch = 0.45; g.cam.dist = 9; g.advance(1 / 30, 1, i % 5 === 0); }
+      const away = !!a.seen.junglefowl; let tSeen = null, oldReject = null, ndc = null;
+      for (let i = 0; i < 90; i++) { pin(); g.cam.yaw = Math.atan2(cx - g.pos.x, cz - g.pos.z); g.cam.pitch = 0.45; g.cam.dist = 9; g.advance(1 / 30, 1, i % 5 === 0);
+        if (i === 10) { const cp = g.camPos, cam = g.camera, y = g.ground(cx, cz) + 0.3; oldReject = Math.hypot(cx - cp.x, y - cp.y, cz - cp.z) > 5 + Math.hypot(cp.x - g.pos.x, cp.z - g.pos.z);
+          const v = cam.position.clone(); v.set(cx, y, cz).project(cam); ndc = [+v.x.toFixed(2), +v.y.toFixed(2)]; }
+        if (a.seen.junglefowl && tSeen == null) { tSeen = (i + 1) / 30; break; } }
+      return { away, tSeen, d: +Math.hypot(cx - g.pos.x, cz - g.pos.z).toFixed(2), oldReject, ndc, cam: +Math.hypot(g.camPos.x - g.pos.x, g.camPos.z - g.pos.z).toFixed(1) }; });
+    ok(!dc.away && dc.tSeen != null && dc.tSeen >= 0.95 && dc.tSeen <= 1.6 && dc.d >= 4.8, 'v0.16 discovery fix: a chicken ' + dc.d + ' m from the player, centred (ndc ' + JSON.stringify(dc.ndc) + ') with the camera pulled back ' + dc.cam + ' m, is found after ' + (dc.tSeen == null ? 'never' : dc.tSeen.toFixed(2) + ' s') + ' (v0.13.2 camera-distance check would have rejected it: ' + dc.oldReject + '); looking away it is not');
+    // wind: the hair and shirt hem keep moving while the hiker stands still; the jungle wind uniform gusts
+    const wd = await L.page.evaluate(() => { const g = window.__game; g.setVirtualInput(null); let m = 0; const ws = [];
+      for (let i = 0; i < 90; i++) { g.advance(1 / 30, 1, false); m = Math.max(m, g.hero.hairMotion); if (i % 15 === 0) ws.push(+g.look.wind.toFixed(2)); }
+      return { m, ws, jw: g.jungle.U.uWind.value }; });
+    ok(wd.m > 0.02 && Math.max(...wd.ws) - Math.min(...wd.ws) > 0.05, 'v0.16 wind: standing still, the hair springs still move (peak ' + wd.m.toFixed(3) + ' m/s) and the breeze gusts ' + Math.min(...wd.ws) + '–' + Math.max(...wd.ws) + '× (jungle wind ' + wd.jw.toFixed(2) + ')');
+    // flocks: boids circle the cliffs, high above the ground, and keep moving
+    const fk = await L.page.evaluate(() => { const g = window.__game, a = g.look.flocks.pos; for (let i = 0; i < 60; i++) g.advance(1 / 30, 1, false); const b = g.look.flocks.pos;
+      return { n: a.length, moved: Math.min(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.z - b[i].z))), clear: Math.min(...b.map((p) => p.y - g.ground(p.x, p.z))) }; });
+    ok(fk.n >= 10 && fk.moved > 5 && fk.clear > 10, 'v0.16 seabird flocks: ' + fk.n + ' white birds keep flying (each moved ≥ ' + fk.moved.toFixed(0) + ' m in 2 s) and stay ≥ ' + fk.clear.toFixed(0) + ' m above the ground');
+    await L.ctx.close();
+    const Hh = await mk(1280, 800, '?quality=high&terrain=dem&intro=0&reset=1&manual=1&time=11', false);
+    const hrows = await views(Hh.page);
+    ok(hrows.every((r) => r.tris < 300000 && r.calls < 100) && Hh.log.length === 0, 'v0.16 1280 high budget with bloom, god rays and flare (post passes counted): ' + hrows.map((r) => r.id + ' ' + r.calls + '/' + r.tris).join(', ') + ' (<300k tris), 0 console errors' + (Hh.log.length ? ' -> ' + Hh.log.join(' | ') : ''));
+    const gr2 = await Hh.page.evaluate(() => { const g = window.__game, d = g.dem, a = g.alive; a.setHour(16.9); const P = d.trailPoint(Math.round(d.trailN * 0.45)); g.teleport(P.x, P.z);
+      const s = g.scene.children.find((o) => o.isDirectionalLight).position.clone().normalize(); let mx = 0;
+      for (let i = 0; i < 30; i++) { g.cam.yaw = Math.atan2(s.x, s.z); g.cam.pitch = -Math.asin(s.y) * 0.9 - 0.05; g.advance(1 / 30, 1, true); mx = Math.max(mx, g.look.rays); }
+      return { rays: mx, sun: g.look.sun }; });
+    ok(gr2.sun.on && gr2.rays > 0.2, 'v0.16 desktop god rays: facing the low sun through the canopy turns the light shafts on (strength ' + gr2.rays.toFixed(2) + ')');
+    await Hh.ctx.close();
+    const Mm = await mk(1280, 800, '?quality=mid&terrain=dem&intro=0&reset=1&manual=1&time=11', false);
+    const mrows = await views(Mm.page);
+    ok(mrows.every((r) => r.tris < 300000) && Mm.log.length === 0, 'v0.16 1280 mid budget: ' + mrows.map((r) => r.id + ' ' + r.calls + '/' + r.tris).join(', ') + ' (<300k tris), 0 console errors');
+    await Mm.ctx.close();
+    // onboarding daylight: wake after sunrise; the day runs at half speed while guided, so ~12 minutes of play still ends in daylight
+    const Ob = await mk(390, 844, '?quality=low&terrain=dem&manual=1', true);
+    await Ob.page.tap('#btn-start'); await Ob.page.waitForTimeout(300);
+    const od = await Ob.page.evaluate(() => { const g = window.__game, a = g.alive; const h0 = a.hour; for (let k = 0; k < 1200 && g.onboard.state().mode !== 'play'; k++) g.advance(1 / 30, 1, false);
+      const h1 = a.hour, r1 = a.rate; for (let k = 0; k < 1800; k++) g.advance(1 / 30, 1, false); const h2 = a.hour;
+      return { h0, h1, h2, rate: r1, perMin: (h2 - h1) / 1 }; });
+    const at12 = od.h1 + od.perMin * 12;
+    ok(od.h0 >= 6.5 && od.h0 <= 7.2 && od.rate === 0.5 && at12 < 17.8, 'v0.16 onboarding daylight: wakes at ' + od.h0.toFixed(2) + ' h, the guided day runs at ×' + od.rate + ' (' + od.perMin.toFixed(2) + ' game h per real minute), so 12 minutes in it is ' + at12.toFixed(1) + ' h (before sunset 17.8 h; v0.15 reached ' + ((6.2 + 24 / 14 * 12) % 24).toFixed(1) + ' h, night)');
+    ok(Ob.log.length === 0, 'v0.16 onboarding: 0 console errors' + (Ob.log.length ? ' -> ' + Ob.log.join(' | ') : ''));
+    await Ob.ctx.close();
+  }
   await browser.close();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

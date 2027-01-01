@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildJungle } from './jungle.js';
 import { buildRocks } from './rocks.js';
 import { planLandmarks, buildLandmarks } from './landmarks.js';
-import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeTerrainMaterial } from './world.js';
+import { SUN, FOG_COLOR, FOG_DENSITY, BOUNDS, makeHeightFn, buildTerrain, buildTrees, buildSky, buildClouds, buildSea, makeToonGradient, makeCelGradient, makeTerrainMaterial } from './world.js';
 import { loadDem, makeDemWorld, planActivities, DemTerrain, buildDemWater, buildTrailRibbon, buildProps } from './dem.js';
 import { buildHero, HeroAnim } from './hero.js';
 import { LoopGame, LOOP_KEY, computeStars, isUnlocked, dailyFor, shareText, hstDate, gearEffects, GEAR, CAMP } from './loop.js';
@@ -25,12 +25,16 @@ import { utmToGame, islandPos } from './island.js';
 import { Onboard } from './onboard.js';
 import { Soundscape } from './soundscape.js';
 import { getVolume, audioNodes } from './audio.js';
+import { TIERS, pickTier, saveTier, LOOK, hookScene, Post, SunGlow, sunScreen, buildPollen, Flocks, buildMist } from './look.js';
 
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const narrow = () => innerWidth <= 760;
 const autoLow = coarse || narrow() || (navigator.hardwareConcurrency || 8) <= 4;
-const quality = params.get('quality') === 'high' ? 'high' : params.get('quality') === 'low' ? 'low' : (autoLow ? 'low' : 'high');
+// v0.16 quality tiers: low (phones), mid, high (desktop post effects). quality = the geometry budget the world builders use.
+const tierPick = pickTier(params, { coarse, narrow: narrow(), cores: navigator.hardwareConcurrency || 8, width: innerWidth });
+const tier = tierPick.tier, TIER = TIERS[tier];
+const quality = TIER.geo; void autoLow;
 const manual = params.get('manual') === '1';
 const seed = parseInt(params.get('seed') || '1337', 10) || 1337;
 const SAVE_KEY = 'napali-rpg:v1:' + seed;
@@ -41,15 +45,19 @@ const SAVE2 = loaded2.save;
 
 // ---------- renderer ----------
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance' });
-const dprCap = quality === 'high' ? 2 : 1.5;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: TIER.aa, powerPreference: 'high-performance' });
+const dprCap = TIER.dpr;
+renderer.info.autoReset = false; // v0.16: stats count every draw in a frame, post passes included
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, dprCap));
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 20000);
+// v0.16 wide field of view (portrait phones get a bit more, they are narrow)
+const baseFov = () => (innerWidth / innerHeight < 1 ? 72 : 66);
+const camera = new THREE.PerspectiveCamera(baseFov(), innerWidth / innerHeight, 0.15, 20000);
+const look = { tier, pick: tierPick, pollen: null, flocks: null, mist: null, post: null, glow: null, sun: { x: 0, y: 0, on: false, occ: 0, front: 0 }, sunDir: new THREE.Vector3(), rays: 0, hooked: 0, hookT: 0, wind: 1 };
 
 // lights for the toon materials (character + trees)
 const sun = new THREE.DirectionalLight(0xfff4dc, 2.6);
@@ -80,7 +88,7 @@ if (DEM) { const tm = makeTerrainMaterial(null);
 else terrain = buildTerrain((x, z) => sample(x, z), quality, riverPlan);
 scene.add(terrain.mesh);
 const ground = terrain.ground;
-const grad = makeToonGradient();
+const grad = makeToonGradient(), cel = makeCelGradient();
 const waterAt = DEM ? demW.waterAt : makeWaterQuery(riverPlan, ground);
 const acts = DEM ? planActivities(demW) : null;
 let trees, jungle = null;
@@ -106,7 +114,7 @@ const sky = buildSky(); scene.add(sky);
 const clouds = buildClouds(seed + 2); scene.add(clouds);
 if (DEM) clouds.position.set(demW.extent / 2, 0, demW.extent / 2);
 
-const charMesh = buildHero(grad, quality); scene.add(charMesh);
+const charMesh = buildHero(cel, quality); scene.add(charMesh);
 const heroAnim = new HeroAnim(charMesh);
 const player = new Player(charMesh, ground, WB);
 // procedural: spawn partway down-valley; DEM: at the beach end of the Hanakāpīʻai Trail, facing inland
@@ -150,7 +158,7 @@ const kick = new CamKick(camera);
 const MOVE_XP = { dive: 4, slide: 3, slidejump: 2, miss: 2 };
 
 // ---------- the dog sidekick + roosters along the trail ----------
-const dog = new Dog(scene, grad, { ground, waterAt, bounds: WB, obstacles: player.obstacles });
+const dog = new Dog(scene, cel, { ground, waterAt, bounds: WB, obstacles: player.obstacles });
 dog.place(SPAWN.x - 2, SPAWN.z - 2);
 function roosterSpots() {
   const out = [], n = quality === 'high' ? 7 : 5, dry = (x, z) => waterAt(x, z).depth === 0 && ground(x, z) > 1.5;
@@ -190,7 +198,7 @@ if (DEM && params.get('rocks') !== '0') { // ?rocks=0: the bare v0.8 valley, for
 const landmarks = lmPlan ? buildLandmarks(lmPlan, { demW, ground, quality, grad, swingSites }) : null;
 if (landmarks) scene.add(landmarks.group);
 let govLevel = 0, govMeasure = 0; const govCost = [0, 1, 1, 1, 1, 1, 1, 1, 1];
-function setGov(l) { alive.trim.fish = l >= 6; alive.trim.land = l >= 7; alive.trim.birds = l >= 8; /* v0.14: birds (incl. butterflies) are the last wildlife trimmed, so they stay while riding on phones */ jungle.setBits(l < 1); /* v0.14: ground bits (stains, fallen fruit, shells) go first */ jungle.setBirds(l < 2); if (hogs) hogs.hidden = l >= 3; roosters.mesh.visible = l < 4; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 5; }
+function setGov(l) { alive.trim.fish = l >= 6; alive.trim.land = l >= 7; alive.trim.birds = l >= 8; /* v0.14: birds (incl. butterflies) are the last wildlife trimmed, so they stay while riding on phones */ jungle.setBits(l < 1); /* v0.14: ground bits (stains, fallen fruit, shells) go first */ jungle.setBirds(l < 2); if (hogs) hogs.hidden = l >= 3; roosters.mesh.visible = l < 4; if (charMesh.userData.ink) charMesh.userData.ink.visible = l < 5; if (look.mist) look.mist.visible = l < 1; if (look.flocks) look.flocks.mesh.visible = l < 2; if (look.pollen) look.pollen.visible = l < 5; }
 let shotPose = null, phoneCut = 0; // test / receipt hook: a fixed eye position + look-at, hiker and dog hidden
 const MARKER_XP = { cairn: 25, lookout: 40 };
 
@@ -606,6 +614,90 @@ mergeIntoGates();
 if (skipTitle && loaded2.fresh && DEM) { /* tests and ?intro=0: no opening, the objective line stays hidden until a real Start */ }
 { const el = document.createElement('div'); el.id = 'clock'; document.body.appendChild(el); alive.clockEl = el; el.hidden = !alive.cycle; alive.applyTime(); }
 
+// ---------- v0.16 anime-summer look (src/look.js) ----------
+{
+  look.pollen = buildPollen(TIER.pollen, TIER.pollenBox); scene.add(look.pollen);
+  const fa = [];
+  if (DEM) { const F = demW.falls, b0 = demW.trail && trailPoint0();
+    fa.push({ x: F.x, z: F.z, y: F.lip.y + 55, r: 70, w: 0.08 });
+    if (b0) fa.push({ x: b0.x + seaDir0().x * 120, z: b0.z + seaDir0().z * 120, y: 140, r: 90, w: -0.06 });
+    fa.push({ x: (F.x + (b0 ? b0.x : F.x)) / 2, z: (F.z + (b0 ? b0.z : F.z)) / 2, y: F.lip.y + 120, r: 110, w: 0.05 }); }
+  else { const c = SPAWN || { x: 0, z: 0 }; fa.push({ x: c.x, z: c.z - 300, y: 160, r: 90, w: 0.07 }, { x: c.x + 250, z: c.z - 600, y: 220, r: 80, w: -0.06 }); }
+  // keep every circle well above the highest ground under it (sampled round the ring)
+  for (const A of fa) { let mx = ground(A.x, A.z); for (let k = 0; k < 24; k++) { const an = k / 24 * Math.PI * 2; for (const rr of [A.r * 0.5, A.r, A.r * 1.3]) mx = Math.max(mx, ground(A.x + Math.cos(an) * rr, A.z + Math.sin(an) * rr)); } A.y = Math.max(A.y, mx + 60); }
+  look.flocks = new Flocks(scene, fa, TIER.flock);
+  if (DEM) { const F = demW.falls, spots = [], rnd = (() => { let s = 5; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+    const nF = Math.max(6, Math.round(TIER.mist * 0.55));
+    for (let i = 0; i < nF; i++) { const a = rnd() * 6.28, r = rnd() * 9; spots.push({ x: F.base.x + Math.cos(a) * r, y: F.base.y + 1 + rnd() * 4, z: F.base.z + Math.sin(a) * r, s: 5 + rnd() * 6, a: TIER.post ? 0.36 : 0.26, k: i % 2 }); } // high tier: the plunge mist reads a little more
+    // ridge mist: the highest ground on a coarse grid, a little above it
+    const E = demW.extent, cells = [];
+    for (let j = 1; j < 12; j++) for (let i = 1; i < 12; i++) { const x = E * i / 12, z = E * j / 12, h = ground(x, z); if (h > 120) cells.push({ x, z, h }); }
+    cells.sort((a, b) => b.h - a.h);
+    for (const c of cells.slice(0, TIER.mist - nF)) spots.push({ x: c.x, y: c.h + 25 + rnd() * 30, z: c.z, s: 70 + rnd() * 50, a: 0.32, k: 0 });
+    look.mist = buildMist(spots); scene.add(look.mist); }
+  if (TIER.post) look.post = new Post(renderer);
+  if (TIER.glow) look.glow = new SunGlow();
+  for (const root of [charMesh, dog.mesh]) root.traverse((o2) => { if (o2.material) (Array.isArray(o2.material) ? o2.material : [o2.material]).forEach((q) => { q.userData.noGrade = true; }); });
+  look.hooked = hookScene(scene, new Set([sky, look.pollen, look.mist].filter(Boolean)));
+  // title screen: a Graphics button (Auto / Low / Mid / High), saved and applied on reload
+  if (onboard && onboard.title) {
+    const box = document.createElement('div'); box.className = 'snd gfx'; const b = document.createElement('button'); b.type = 'button'; b.id = 'gfxbtn';
+    b.style.cssText = 'min-width:0;font-size:14px;padding:4px 10px;border-width:2px';
+    const lbl = () => '🎨 Graphics: ' + (tierPick.auto ? 'Auto (' + tier + ')' : tier[0].toUpperCase() + tier.slice(1));
+    b.textContent = lbl(); box.appendChild(b); onboard.title.appendChild(box);
+    b.addEventListener('click', () => { const order = ['auto', 'low', 'mid', 'high'], cur = tierPick.auto ? 'auto' : tier, nx = order[(order.indexOf(cur) + 1) % order.length];
+      saveTier(nx === 'auto' ? null : nx); const u = new URL(location.href); u.searchParams.delete('quality'); location.href = u.toString(); });
+  }
+}
+function trailPoint0() { const t = demW.trail; return t && t.TX ? { x: t.TX[0], z: t.TZ[0] } : SPAWN; }
+function seaDir0() { const t = demW.trail; if (!t || !t.TX) return { x: 0, z: 1 }; const n = Math.min(20, t.TX.length - 1), dx = t.TX[0] - t.TX[n], dz = t.TZ[0] - t.TZ[n], l = Math.hypot(dx, dz) || 1; return { x: dx / l, z: dz / l }; }
+function lookUpdate(dt) {
+  if (!(onboard && onboard.active)) alive.rate = 1;
+  const u = look.pollen.material.uniforms, day = 1 - alive.state.night;
+  look.wind = 1 + 0.45 * Math.sin(time * 0.37) + 0.25 * Math.sin(time * 1.13 + 1.7); LOOK.uWind.value = look.wind;
+  u.uTime.value = time; u.uCam.value.copy(camera.position); u.uDay.value = day;
+  sky.material.uniforms.uTime.value = time;
+  if (look.flocks.mesh.visible) look.flocks.update(dt);
+  if (look.mist) { look.mist.material.uniforms.uTime.value = time; const k = alive.state; look.mist.material.uniforms.uTint.value.setRGB(0.55 + 0.45 * day, 0.6 + 0.4 * day, 0.7 + 0.3 * day).multiplyScalar(Math.max(0.35, k.bright)); }
+  heroAnim.wind && heroAnim.wind(dt, time, look.wind); dog.wind && dog.wind(dt, time, look.wind);
+  if (jungle && jungle.U) jungle.U.uWind && (jungle.U.uWind.value = look.wind);
+  look.hookT += dt; if (look.hookT > 3) { look.hookT = 0; look.hooked += hookScene(scene, new Set([sky, look.pollen, look.mist].filter(Boolean))); }
+}
+function lookHooks() {
+  return {
+    tier, auto: tierPick.auto, why: tierPick.why, cfg: { ...TIER }, get sun() { return { ...look.sun }; }, get rays() { return look.rays; }, get wind() { return look.wind; },
+    get post() { return !!look.post; }, get adapt() { return look.adapt || null; }, get glow() { return look.glow ? { shown: look.glow.shown, vis: look.glow.vis } : null; }, get hooked() { return look.hooked; },
+    get grade() { return LOOK.uGrade.value.toArray(); }, get fov() { return camera.fov; },
+    get pollen() { return { n: look.pollen.geometry.attributes.position.count, visible: look.pollen.visible }; },
+    get flocks() { return { n: look.flocks.n, visible: look.flocks.mesh.visible, pos: look.flocks.b.map((a) => ({ x: a.p.x, y: a.p.y, z: a.p.z })) }; },
+    get mist() { return look.mist ? { n: look.mist.geometry.instanceCount, visible: look.mist.visible } : null; },
+    get gov() { return govLevel; },
+    // fraction of the sky between 3 and 45 degrees above the horizon (all the way round) that the cumulonimbus cover
+    skyCoverage(lo = 3, hi = 45) {
+      const rt = new THREE.WebGLRenderTarget(96, 96), cam2 = new THREE.PerspectiveCamera(90, 1, 0.1, 1000), px = new Uint8Array(96 * 96 * 4);
+      const vis = scene.children.map((o) => o.visible); scene.children.forEach((o) => { o.visible = o === sky; });
+      const fog = scene.fog; scene.fog = null; sky.material.uniforms.uCMask.value = 1; sky.position.set(0, 0, 0);
+      const sl = Math.sin(lo * Math.PI / 180), sh = Math.sin(hi * Math.PI / 180); let n = 0, c = 0;
+      for (let k = 0; k < 8; k++) { cam2.position.set(0, 0, 0); cam2.rotation.set(0.35, k * Math.PI / 4, 0, 'YXZ'); cam2.updateMatrixWorld();
+        renderer.setRenderTarget(rt); renderer.render(scene, cam2); renderer.readRenderTargetPixels(rt, 0, 0, 96, 96, px);
+        for (let i = 0; i < 96 * 96; i++) { const y = px[i * 4 + 1] / 255; if (y >= sl && y <= sh) { n++; if (px[i * 4] > 127) c++; } } }
+      renderer.setRenderTarget(null); sky.material.uniforms.uCMask.value = 0; scene.fog = fog; scene.children.forEach((o, i) => { o.visible = vis[i]; }); rt.dispose();
+      return n ? c / n : 0;
+    },
+  };
+}
+function lookRender(dt) {
+  const day = Math.max(0, 1 - alive.state.night * 1.4) * (alive.weather === 'storm' ? 0 : 1);
+  look.sunDir.copy(sun.position).normalize(); camera.updateMatrixWorld();
+  const s = sunScreen(camera, look.sunDir, ground, look.sun);
+  if (look.post) {
+    const facing = s.on ? Math.min(1, Math.max(0, (s.front - 0.2) * 2)) : 0;
+    look.rays += ((facing * day * 0.9) - look.rays) * Math.min(1, dt * 4);
+    look.post.render(scene, camera, { sun: s.on ? new THREE.Vector2(s.x, s.y) : null, sunOn: facing * day, rays: look.rays, bloom: 0.6 + 0.4 * day });
+  } else renderer.render(scene, camera);
+  if (look.glow) look.glow.update(dt, s, day);
+}
+
 // ---------- loop ----------
 const stats = { calls: 0, triangles: 0, frames: 0 };
 let fpsAcc = 0, fpsN = 0, fpsShown = 0, time = 0;
@@ -698,17 +790,18 @@ function step(dt, draw = true) {
   if (jungle && alive.mesh) phoneCut = Math.max(phoneCut, Math.ceil((alive.tris || 0) / 500) * 500); // v0.13: the alive mesh's triangles come out of the jungle's share
   if (jungle && (rocks || landmarks || phoneCut)) jungle.setTriBudget(jungle.triBase - phoneCut - Math.ceil((((rocks && quality === 'low') ? rocks.drawnTris : 0) + (landmarks ? landmarks.drawnTris * (quality === 'low' ? 2 : 1) : 0)) / 500) * 500); // phone: a landmark area takes twice its own triangles out of the jungle (it shrinks the jungle's near shell too), so it stays net-neutral // phone tier: boulders come out of the jungle's triangle share
   clouds.userData.face(camera);
+  lookUpdate(dt);
   sea.material.uniforms.uTime.value = time;
   terrain.mesh.material.uniforms.uTime.value = time;
   if (shotPose) { charMesh.visible = false; dog.mesh.visible = false; }
   if (!draw) { updateHud(dt); return; }
-  renderer.render(scene, camera);
+  renderer.info.reset(); lookRender(dt);
   stats.calls = renderer.info.render.calls; stats.triangles = renderer.info.render.triangles; stats.frames++;
   // v0.10 phone frame governor: heavy terrain views (e.g. just before the first crossing) trim the jungle's share and the
   // soaring birds so the phone budget (31 calls, 97k triangles) holds everywhere, not just at the three test spots
   // (desktop high tier: the same trim keeps a margin under its 300k triangle ceiling)
   if (jungle) {
-    const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 6000 : 32000; // v0.13: desktop keeps more margin under 300k when the mid-valley landmarks are in view
+    const hiT = quality === 'low' ? 95500 : 286000, loT = quality === 'low' ? 92500 : 280000, cap = quality === 'low' ? 10000 : 32000; /* v0.16: the wider field of view needs a deeper phone trim */ // v0.13: desktop keeps more margin under 300k when the mid-valley landmarks are in view
     if (stats.triangles > hiT) phoneCut = Math.min(cap, phoneCut + Math.min(1500, stats.triangles - hiT + 500)); // capped: the jungle keeps at least its far shell
     else if (stats.triangles < loT && phoneCut > 0) phoneCut = Math.max(0, phoneCut - 250);
     if (quality === 'low') {
@@ -724,6 +817,9 @@ let last = performance.now();
 function frame(now) {
   const dt = (now - last) / 1000; last = now;
   step(dt);
+  // v0.16: an auto-picked high tier that can't hold 20 fps in its first second drops the post chain (bloom/rays/flare) for the cheap glow
+  if (look.post && tierPick.auto && !look.adapt) { look.adaptT = (look.adaptT || 0) + Math.min(dt, 1); look.adaptN = (look.adaptN || 0) + 1;
+    if (look.adaptT > 1 && look.adaptN >= 3) { const f = look.adaptN / look.adaptT; look.adapt = f < 20 ? 'post off (' + f.toFixed(0) + ' fps)' : 'kept (' + f.toFixed(0) + ' fps)'; if (f < 20) { look.post = null; if (!look.glow) look.glow = new SunGlow(); } } }
   fpsAcc += dt; fpsN++;
   if (fpsAcc >= 0.5) {
     fpsShown = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
@@ -734,11 +830,11 @@ function frame(now) {
 
 function particleScale() {
   const px = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(camera.fov * Math.PI / 360));
-  dust.mat.uniforms.uPx.value = px; spray.mat.uniforms.uPx.value = px;
+  dust.mat.uniforms.uPx.value = px; spray.mat.uniforms.uPx.value = px; if (look.pollen) look.pollen.material.uniforms.uPx.value = px;
 }
 particleScale();
 function resize() {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  camera.aspect = innerWidth / innerHeight; kick.base = baseFov(); camera.fov = kick.base + kick.fov; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight, false); particleScale();
   updateTouchUI();
 }
@@ -864,6 +960,7 @@ addEventListener('pagehide', () => save2());
 
 // hooks for the automated tests and clip capture
 window.__game = {
+  tier, look: lookHooks(),
   onboard, soundscape, save2, get save2Stored() { return localStorage.getItem(SAVE2_KEY); }, saveLoaded: { fresh: loaded2.fresh, migrated: loaded2.migrated },
   audioNodes,
   alive,
@@ -1025,5 +1122,5 @@ window.__game = {
     get dist() { return Math.hypot(dog.pos.x - player.pos.x, dog.pos.z - player.pos.z); }, place(x, z) { dog.place(x, z); }, get waitAt() { return dog.waitAt; },
     get tris() { return dog.mesh.userData.tris; }, get barkShown() { return barkEl.classList.contains('show'); },
   },
-  roosters: { get list() { return roosters.list.map((c) => ({ x: c.x, z: c.z, state: c.state, flights: c.flights })); }, tris: roosters.tris, count: roosters.list.length },
+  roosters: { get list() { return roosters.list.map((c) => ({ x: c.x, z: c.z, state: c.state, flights: c.flights })); }, tris: roosters.tris, count: roosters.list.length, place(i, x, z) { const c = roosters.list[i]; c.x = x; c.z = z; } },
 };

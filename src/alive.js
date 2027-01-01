@@ -2,6 +2,7 @@
 // Everything alive is drawn by ONE instanced mesh (animals, sticks, fire rings, flames), so the whole
 // update costs one draw call; stars and the moon live in the sky shader (no extra call).
 import * as THREE from 'three';
+import { LOOK, GRADE_DAY } from './look.js';
 
 export const DAY_SECONDS = 14 * 60;          // one full day = 14 real minutes (allowed 12-16)
 export const ALIVE_KEY = 'napali-rpg:alive';
@@ -163,8 +164,8 @@ const KEYS = [
   [0.0, [0.55, 0.62, 0.85], 0.40, [0.05, 0.07, 0.13], [0.06, 0.08, 0.16], [0.01, 0.02, 0.06], 1],
   [5.0, [0.55, 0.62, 0.85], 0.42, [0.06, 0.08, 0.14], [0.08, 0.09, 0.18], [0.02, 0.03, 0.08], 1],
   [6.2, [1.0, 0.72, 0.55], 0.72, [0.62, 0.52, 0.52], [0.95, 0.62, 0.45], [0.25, 0.32, 0.58], 0.35],
-  [7.5, [1, 1, 1], 1, [0.804, 0.933, 0.949], [0.97, 0.96, 0.89], [0.07, 0.25, 0.72], 0],
-  [16.5, [1, 1, 1], 1, [0.804, 0.933, 0.949], [0.97, 0.96, 0.89], [0.07, 0.25, 0.72], 0],
+  [7.5, [1, 1, 1], 1, [0.74, 0.88, 0.98], [0.86, 0.95, 1.0], [0.02, 0.18, 0.68], 0], // v0.16 anime-summer haze + sapphire
+  [16.5, [1, 1, 1], 1, [0.74, 0.88, 0.98], [0.86, 0.95, 1.0], [0.02, 0.18, 0.68], 0],
   [17.8, [1.0, 0.78, 0.55], 0.86, [0.86, 0.66, 0.52], [0.98, 0.70, 0.42], [0.20, 0.30, 0.62], 0.12],
   [18.6, [1.0, 0.72, 0.5], 0.84, [0.72, 0.42, 0.36], [0.98, 0.48, 0.28], [0.42, 0.26, 0.46], 0.45],
   [19.4, [0.62, 0.62, 0.86], 0.46, [0.16, 0.16, 0.28], [0.30, 0.22, 0.38], [0.04, 0.05, 0.16], 0.9],
@@ -192,6 +193,7 @@ export class Alive {
     Object.assign(this, o); // scene, sky, clouds, sea, terrain, river, sun, hemi, demW, ground, waterAt, quality, params, jungle, ...
     const p = this.params;
     this.cycle = p.get('daynight') !== '0';
+    this.weather = p.get('weather') === 'storm' ? 'storm' : 'clear'; this.rate = 1;
     this.faunaOn = p.get('fauna') !== '0' && !!this.demW;
     const t0 = parseTime(p.get('time'));
     this.hour = t0 != null ? t0 : 10.5;
@@ -228,11 +230,11 @@ export class Alive {
         if (uNight > 0.01 && y > -0.02) {
           vec3 q = floor(d * 140.0); float h = h31(q); vec3 f = fract(d * 140.0) - 0.5;
           float star = step(0.982, h) * smoothstep(0.42, 0.05, length(f)) * (0.5 + 0.5 * h31(q + 7.0));
-          c += vec3(star) * smoothstep(0.55, 0.9, uNight) * smoothstep(-0.02, 0.15, y);
+          c += vec3(star) * smoothstep(0.55, 0.9, uNight) * smoothstep(-0.02, 0.15, y) * (1.0 - cA);
         }
         float md = dot(d, normalize(uMoon));
-        c += vec3(0.55,0.6,0.75) * pow(max(md, 0.0), 60.0) * 0.25 * uNight;
-        c = mix(c, vec3(0.92,0.93,0.86), smoothstep(0.99935, 0.99955, md) * step(0.0, uNight - 0.05));
+        c += vec3(0.55,0.6,0.75) * pow(max(md, 0.0), 60.0) * 0.25 * uNight * (1.0 - cA * 0.7);
+        c = mix(c, vec3(0.92,0.93,0.86), smoothstep(0.99935, 0.99955, md) * step(0.0, uNight - 0.05) * (1.0 - cA));
         gl_FragColor = vec4(c,1.0);`);
     m.needsUpdate = true;
   }
@@ -275,6 +277,14 @@ export class Alive {
     su.uMoon.value.copy(dir);
     su.uTwilight.value = this.cycle ? Math.min(1, k.night + (b < 0.99 ? 0.65 : 0)) : 0;
     su.uHor.value.set(...k.hor); su.uTop.value.set(...k.top);
+    // v0.16 anime-summer grade: full on a clear day, fades out at night; storms keep a moody grade (?weather=storm)
+    const warm = Math.max(0, Math.min(1, (k.tint[0] - k.tint[2]) * 2.2)), storm = this.weather === 'storm';
+    const gw = Math.max(0, Math.min(1, 1 - k.night * 1.25));
+    if (storm) LOOK.uGrade.value.set(0.74, 0.97, 0.0, 1); else LOOK.uGrade.value.set(GRADE_DAY[0] - 0.1 * warm, GRADE_DAY[1], GRADE_DAY[2] * (1 - warm * 0.5), gw);
+    if (su.uCLit) { su.uCLit.value.setRGB(1, lerp(1, 0.76, warm), lerp(0.99, 0.52, warm)); su.uCShade.value.setRGB(lerp(0.52, 0.64, warm), lerp(0.64, 0.48, warm), lerp(0.88, 0.64, warm));
+      su.uCDark.value = storm ? 0.5 : Math.min(0.9, k.night * 0.95); su.uCloud.value = 1; }
+    if (storm) { su.uTwilight.value = 1; su.uHor.value.set(0.52, 0.56, 0.6); su.uTop.value.set(0.24, 0.27, 0.32); k.fog = [0.5, 0.54, 0.58]; }
+    this.gradeW = storm ? 0 : gw;
     const fog = new THREE.Color().setRGB(...k.fog);
     if (this.scene.fog) this.scene.fog.color.copy(fog);
     const dn = this.DN.value;
@@ -449,7 +459,7 @@ export class Alive {
   // ---------- per-frame ----------
   update(dt, time, player, camera, ctx = {}) {
     this.time = time;
-    if (this.cycle) { this.hour = (this.hour + dt * 24 / DAY_SECONDS) % 24; this.elapsed += dt; this.applyTime(); }
+    if (this.cycle) { this.hour = (this.hour + dt * 24 / DAY_SECONDS * (this.rate || 1)) % 24; this.elapsed += dt; this.applyTime(); }
     this.U.uTime.value = time;
     const P = player.pos;
     for (const s of this.stickList) if (!s.taken && Math.hypot(P.x - s.x, P.z - s.z) < 1.5 && Math.abs(P.y - s.y) < 3) {
@@ -534,9 +544,9 @@ export class Alive {
     if (this.jungle && this.jungle.birdsOn && this.jungle.birdPos && this.active('day')) for (const B of this.jungle.birdPos()) { const sp = B.kind === 'koae' ? 'koaekea' : 'iwa'; if (!this.seen[sp]) out.push({ sp, group: 'soar', x: B.x, y: B.y, z: B.z }); }
     return out;
   }
-  centred(camera, t, range) {
-    const cp = camera.position, dx = t.x - cp.x, dy = t.y - cp.y, dz = t.z - cp.z;
-    if (Math.hypot(dx, dy, dz) > range + Math.hypot(cp.x - this._px, cp.z - this._pz)) return false; // cheap reject before projecting
+  // v0.16 fix: the range is measured from the player only (checkSeen); this only asks "is it centred on screen". The old
+  // cheap reject used the camera's 3D distance, so a pulled-back, raised camera wrongly rejected a chicken ~4.9 m from the player.
+  centred(camera, t) {
     camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     const v = this._pv || (this._pv = new THREE.Vector3()); v.set(t.x, t.y, t.z).project(camera);
     if (v.z < -1 || v.z > 1) return false;
@@ -548,8 +558,8 @@ export class Alive {
     for (const t of this.sightTargets(ctx)) {
       if (hit[t.sp]) continue;
       const range = this.sightRange(t.sp, t.group);
-      if (Math.hypot(P.x - t.x, P.y - t.y, P.z - t.z) > range) continue;
-      if (this.centred(camera, t, range)) hit[t.sp] = true;
+      if (Math.hypot(P.x - t.x, Math.max(0, Math.abs(P.y + 0.9 - t.y) - 1.2), P.z - t.z) > range) continue; // v0.16: horizontal distance from the player, with 1.2 m of height slack around chest height
+      if (this.centred(camera, t)) hit[t.sp] = true;
     }
     for (const sp in dwell) if (!hit[sp]) dwell[sp] = 0;
     for (const sp in hit) { dwell[sp] = (dwell[sp] || 0) + dt; if (dwell[sp] >= 1.0) { this.discover(sp); dwell[sp] = 0; } }

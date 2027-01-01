@@ -29,7 +29,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
 #fps{position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;background:rgba(0,0,0,.55);color:#9ff;
   font:12px ui-monospace,Menlo,Consolas,monospace;padding:4px 8px;border-radius:6px;pointer-events:none;text-align:right}
 #toast{position:fixed;left:50%;top:30%;transform:translateX(-50%);background:#fff;color:#123a5c;font-weight:800;
-  padding:8px 16px;border-radius:999px;border:2px solid #123a5c;box-shadow:0 3px 0 #123a5c;pointer-events:none;white-space:nowrap}
+  padding:8px 16px;border-radius:18px;border:2px solid #123a5c;box-shadow:0 3px 0 #123a5c;pointer-events:none;white-space:normal;text-align:center;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);overflow-wrap:anywhere}
 #hint{position:fixed;right:12px;bottom:12px;color:#fff;font-size:12px;background:rgba(18,58,92,.55);padding:5px 10px;
   border-radius:8px;pointer-events:none;transition:opacity 1s;max-width:calc(100% - 24px)}
 #joy{position:fixed;left:max(22px,env(safe-area-inset-left));bottom:max(26px,env(safe-area-inset-bottom));width:124px;height:124px;
@@ -135,7 +135,16 @@ body.touch #jump,body.touch #slide{display:block}
 #campmenu .fauna{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:12px}
 #campmenu .fa{opacity:.55}
 #campmenu .fa.seen{opacity:1}
-#journalnote{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);font:600 13px system-ui;color:#fff;background:rgba(10,30,25,.7);padding:4px 12px;border-radius:10px;z-index:20;pointer-events:none}
+#journalnote{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);font:600 13px system-ui;color:#fff;background:rgba(10,30,25,.7);padding:4px 12px;border-radius:10px;z-index:20;pointer-events:none;text-align:center;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);overflow-wrap:anywhere}
 
 /* v0.13.1: on phones the toasts sit above the touch controls (joystick, jump, slide, sprint) */
 @media (max-width:760px), (pointer:coarse){ #toast{top:auto;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 212px)} #journalnote{bottom:calc(max(26px,env(safe-area-inset-bottom)) + 212px)} }
+
+/* v0.16 cheap sun glow + lens flare for the low and mid tiers (DOM, no draw calls) */
+#sunglow{position:fixed;inset:0;pointer-events:none;z-index:1;display:none;overflow:hidden;mix-blend-mode:screen}
+#sunglow i{position:absolute;left:0;top:0;border-radius:50%;will-change:transform}
+#sunglow .core{width:300px;height:300px;margin:-150px 0 0 -150px;background:radial-gradient(circle,rgba(255,253,240,.95) 0,rgba(255,244,210,.55) 14%,rgba(255,236,190,.16) 40%,rgba(255,236,190,0) 68%)}
+#sunglow .burst{width:520px;height:520px;margin:-260px 0 0 -260px;background:repeating-conic-gradient(from 0deg,rgba(255,250,232,.20) 0deg 1.6deg,rgba(255,250,232,0) 1.6deg 13deg);-webkit-mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 22%,transparent 62%);mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 22%,transparent 62%)}
+#sunglow .g1{width:70px;height:70px;margin:-35px 0 0 -35px;background:radial-gradient(circle,rgba(150,255,200,.22) 0,rgba(150,255,200,.10) 55%,transparent 72%)}
+#sunglow .g2{width:130px;height:130px;margin:-65px 0 0 -65px;background:radial-gradient(circle,rgba(255,200,140,0) 45%,rgba(255,200,140,.14) 62%,transparent 74%)}
+#sunglow .g3{width:40px;height:40px;margin:-20px 0 0 -20px;background:radial-gradient(circle,rgba(150,200,255,.28) 0,transparent 70%)}

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { DAY_SECONDS } from './alive.js';
 import { unlockAudio, setMuted, setVolume, getVolume, sfxState, sfx } from './audio.js';
 
+export const ONBOARD_START_HOUR = 6.85, ONBOARD_DAY_RATE = 0.5; // v0.16 daylight pacing
 export const STEPS = [
   { id: 'follow', icon: '🐕', text: 'Follow your dog up the sand' },
   { id: 'driftwood', icon: '🪵', text: 'Pick up driftwood' },
@@ -117,7 +118,7 @@ body.title-open #mute{visibility:hidden}
 #objective{position:fixed;left:50%;top:34px;transform:translateX(-50%);z-index:25;max-width:min(92vw,520px);font:700 15px system-ui;color:#123a5c;background:rgba(255,255,255,.92);border:2px solid #123a5c;box-shadow:0 3px 0 #123a5c;padding:6px 14px;border-radius:999px;pointer-events:none;text-align:center}
 #objective[hidden]{display:none}
 #objective.warn{background:#fff1c2}
-#chint{position:fixed;left:50%;bottom:30%;transform:translateX(-50%);z-index:25;font:700 15px system-ui;color:#fff;background:rgba(18,58,92,.78);padding:8px 16px;border-radius:999px;pointer-events:none;transition:opacity .6s;white-space:nowrap}
+#chint{position:fixed;left:50%;bottom:30%;transform:translateX(-50%);z-index:25;font:700 15px system-ui;color:#fff;background:rgba(18,58,92,.78);padding:8px 16px;border-radius:18px;pointer-events:none;transition:opacity .6s;white-space:normal;text-align:center;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px)}
 #chint[hidden]{display:none}
 #chint.fade{opacity:0}
 #story{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);z-index:40;font:800 24px system-ui;color:#fff;text-shadow:0 3px 8px rgba(0,0,0,.6);text-align:center;pointer-events:none;max-width:90vw}
@@ -136,7 +137,7 @@ body.title-open #mute{visibility:hidden}
 #needs .nd.low{outline:2px solid #ffbf3c}
 #needs .qz{font-size:12px}
 #vol{position:fixed;right:12px;top:52px;z-index:30;width:90px}
-@media (max-width:760px){#objective{top:auto;bottom:auto;position:fixed;left:50%;top:max(6px,env(safe-area-inset-top));font-size:13px;padding:5px 10px;max-width:62vw}#title h1{font-size:36px}#chint{bottom:34%}}
+@media (max-width:760px){#objective{top:auto;bottom:auto;position:fixed;left:50%;top:max(6px,env(safe-area-inset-top));font-size:13px;padding:5px 10px;max-width:62vw;border-radius:14px;box-sizing:border-box;overflow-wrap:anywhere}#title h1{font-size:36px}#chint{bottom:34%}}
 `);
     this.title = el('div', 'title', '<h1>Nāpali</h1><p>Hanakāpīʻai Valley</p>');
     this.btnMain = el('button', 'btn-start', '▶ Start', this.title);
@@ -199,8 +200,8 @@ body.title-open #mute{visibility:hidden}
     this.mode = 'intro'; this.cineT = 0; this.lying = 1;
     this.placePlayer(this.wake.x, this.wake.z, Math.atan2(this.lead.x - this.wake.x, this.lead.z - this.wake.z));
     this.dog.place(this.wake.x + 26, this.wake.z - 10);
-    if (this.alive && this.alive.cycle) this.alive.setHour(6.2);
-    else if (this.alive) this.alive.setHour(6.2);
+    // v0.16: wake just after sunrise (6:50 AM) so the guided chain plays out in daylight and ends around golden hour
+    if (this.alive) this.alive.setHour(ONBOARD_START_HOUR);
     this.skipBtn.hidden = false; document.body.classList.add('cine');
     this.dogStart = { x: this.dog.pos.x, z: this.dog.pos.z };
   }
@@ -296,6 +297,7 @@ body.title-open #mute{visibility:hidden}
   inspectedPlant(r) { this.inspected = true; this.hintDone('inspect'); if (this.guiding && this.step === 2 && r && r.kind === 'plant') this.advance(3); }
 
   update(dt, camera) {
+    this.pace();
     if (!this.active) return;
     const P = this.player.pos;
     if (this.mode === 'intro') this.updateIntro(dt);
@@ -349,6 +351,8 @@ body.title-open #mute{visibility:hidden}
     this.ndT.classList.toggle('low', this.thirst < 0.3); this.ndH.classList.toggle('low', this.hunger < 0.3);
     this.qz.hidden = !(this.queasyT > 0);
   }
+  // v0.16: while the guided chain runs the day passes at half speed (about 13 real minutes of daylight from the wake-up)
+  pace() { if (this.alive) this.alive.rate = this.active && (this.mode === 'intro' || this.guiding) ? ONBOARD_DAY_RATE : 1; }
   updateObjective() {
     const show = this.active && this.S.started && this.mode === 'play';
     this.objective.hidden = !show; if (!show) return;

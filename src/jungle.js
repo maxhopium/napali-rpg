@@ -217,8 +217,8 @@ const CUT = (center, radius) => '#include <project_vertex>\n  { vec3 tc = (model
 function jmat(key, grad, U, decl, body, cut, side) {
   const m = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: grad, side: side || THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uPlayer = U.uPlayer; sh.uniforms.uTime = U.uTime; if (U.uBanyan) sh.uniforms.uBanyan = U.uBanyan;
-    sh.vertexShader = 'uniform vec3 uPlayer; uniform float uTime; uniform float uBanyan; varying vec3 vJCol;\n' + decl + '\n' + sh.vertexShader
+    sh.uniforms.uPlayer = U.uPlayer; sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind; if (U.uBanyan) sh.uniforms.uBanyan = U.uBanyan;
+    sh.vertexShader = 'uniform vec3 uPlayer; uniform float uTime; uniform float uBanyan; uniform float uWind; varying vec3 vJCol;\n' + decl + '\n' + sh.vertexShader
       .replace('#include <begin_vertex>', body).replace('#include <project_vertex>', cut || '#include <project_vertex>');
     sh.fragmentShader = 'varying vec3 vJCol;\n' + sh.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse * vJCol, opacity );');
   };
@@ -234,16 +234,22 @@ const TREE_B = 'vec3 transformed;\n' +
   // v0.14 neighbours differ: per-instance crown stretch + lean from the instance position
   'if (aRole > 0.5 && aRole < 1.5) { float h1 = fract(sin(instanceMatrix[3].x * 12.9898 + instanceMatrix[3].z * 78.233) * 43758.5453), h2 = fract(h1 * 31.71 + 0.37);\n' +
   '  transformed.x = transformed.x * (0.82 + 0.36 * h1) + (h2 - 0.5) * 0.25 * aShape.z * clamp(position.y, 0.0, 1.0); transformed.z *= 1.18 - 0.36 * h1; transformed.y = aShape.x + (transformed.y - aShape.x) * (0.88 + 0.26 * h2);\n' +
-  '  vJCol *= 0.88 + 0.24 * fract(h2 * 7.3); }';
+  '  vJCol *= 0.88 + 0.24 * fract(h2 * 7.3); }\n' +
+  // v0.16 constant wind: crowns (and the fruit in them) sway, more at the top
+  'if (aRole > 0.5 && aRole < 2.5) { float hh = clamp((transformed.y - aShape.x * 0.7) / max(aShape.w + aShape.x * 0.3, 0.5), 0.0, 1.4); float ph = uTime * 1.25 + instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.09;\n' +
+  '  transformed.x += (sin(ph) + 0.35 * sin(ph * 2.3)) * 0.05 * aShape.z * hh * uWind; transformed.z += cos(ph * 0.8) * 0.03 * aShape.z * hh * uWind; }';
 const ROS_B = 'vec3 transformed;\n' +
   'if (aRole < 0.5) { transformed = vec3(position.x * aShape.y, position.y * (aShape.x + 0.2) - 0.2, position.z * aShape.y); vJCol = aTrunk; }\n' +
   'else if (aRole < 1.5) { float t = aCen.x; transformed = position * aShape.z; transformed.y += aShape.x - aFruit.w * t * t * aShape.z; vJCol = aLeaf * (0.72 + 0.45 * t); }\n' +
   'else { float s = step(0.01, aShape.w); vec3 c = aRole < 2.5 ? position : aCen; vec3 q = vec3(c.x * aShape.w * 0.16, c.y * aShape.w, c.z * aShape.w * 0.16);\n' +
-  '  if (aRole > 2.5) q += (position - aCen) * (0.6 + 0.08 * aShape.w); transformed = q * s + vec3(0.0, aShape.x, 0.0); vJCol = aRole < 2.5 ? aFruit.rgb * 0.75 : aFruit.rgb * 1.2; }';
+  '  if (aRole > 2.5) q += (position - aCen) * (0.6 + 0.08 * aShape.w); transformed = q * s + vec3(0.0, aShape.x, 0.0); vJCol = aRole < 2.5 ? aFruit.rgb * 0.75 : aFruit.rgb * 1.2; }\n' +
+  // v0.16 fronds flutter in the wind, most at the tips
+  'if (aRole > 0.5 && aRole < 1.5) { float t = aCen.x, ph = uTime * 1.9 + instanceMatrix[3].x * 0.21 + position.x * 0.6; transformed.x += sin(ph) * 0.09 * t * t * aShape.z * uWind; transformed.z += cos(ph * 0.7) * 0.06 * t * t * aShape.z * uWind; transformed.y += sin(ph * 1.3) * 0.04 * t * aShape.z * uWind; }';
 const TUFT_V = 'attribute float aRole; attribute vec4 aShape; attribute vec3 aLeaf; attribute vec3 aTip;';
 const TUFT_B = 'vec3 transformed; float t = position.y;\n' +
   'transformed = vec3(position.x, 0.0, position.z) * mix(aShape.y, aShape.z * aShape.x, t); transformed.y = t * aShape.x;\n' +
-  'transformed.x += sin(uTime * 1.7 + instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.17) * t * t * aShape.w * aShape.x;\n' +
+  'transformed.x += (sin(uTime * 1.7 + instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.17) * 1.25 + 0.5) * t * t * aShape.w * aShape.x * uWind;\n' +
+  'transformed.z += cos(uTime * 1.3 + instanceMatrix[3].z * 0.29) * 0.6 * t * t * aShape.w * aShape.x * uWind;\n' + // v0.16 stronger, constant wind
   'vJCol = mix(aLeaf * 0.8, aTip, t * t);';
 
 // ---------- the jungle ----------
@@ -257,7 +263,7 @@ export function buildJungle(o) {
   const trail = demW.trail, stream = demW.stream, HW = typeof stream.HW === 'number' ? stream.HW : 4;
   const hDry = o.hDry || 170;
   const rnd = mulberry32(o.seed || 8128), nz = makeNoise(31);
-  const U = { uPlayer: { value: new THREE.Vector3() }, uTime: { value: 0 }, uBanyan: { value: KI.banyan } };
+  const U = { uPlayer: { value: new THREE.Vector3() }, uTime: { value: 0 }, uBanyan: { value: KI.banyan }, uWind: { value: 1 } };
   const trailD = (x, z, r) => { const q = trail.nearest(x, z, r); return q ? q.d : Infinity; };
   const streamD = (x, z, r) => { const q = stream.nearest(x, z, r); return q ? q.d : Infinity; };
   const slopeAt = demW.slopeAt || ((x, z) => Math.atan(Math.hypot(ground(x + 3, z) - ground(x - 3, z), ground(x, z + 3) - ground(x, z - 3)) / 6) * 57.3);
@@ -673,5 +679,5 @@ export function buildJungle(o) {
   const lcAt = (x, z) => (LCD ? { code: LCD.code(x, z), group: LCD.group(x, z), ndvi: LCD.ndvi(x, z) } : null);
   // every placed plant as [x, z, speciesIndex] (receipts: top-down density map)
   const allPlants = () => { const out = []; for (const ly of [L.tree, L.ros, L.tuft]) { const ki = ly === L.tuft ? 14 : 18; for (let k = 0; k < ly.n; k++) { const b = k * ly.stride; out.push([Math.round(ly.d[b]), Math.round(ly.d[b + 2]), ly.d[b + ki]]); } } return out; };
-  return { brushHit, brushSpots, fruitTrees, plantName: (k) => (SPECIES[k] ? SPECIES[k].name : k), plantsNear, birdPos: () => birds.map((B) => ({ kind: B.kind, x: B.x + Math.cos(B.a) * B.r, y: B.y + Math.sin(B.a * 0.7) * 3, z: B.z + Math.sin(B.a) * B.r })), fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, setBits, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird } };
+  return { brushHit, brushSpots, fruitTrees, plantName: (k) => (SPECIES[k] ? SPECIES[k].name : k), plantsNear, birdPos: () => birds.map((B) => ({ kind: B.kind, x: B.x + Math.cos(B.a) * B.r, y: B.y + Math.sin(B.a * 0.7) * 3, z: B.z + Math.sin(B.a) * B.r })), fruitWant, get trampled() { return trampled.size; }, lcAt, allPlants, setTriBudget, setBirds, setBits, get birdsOn() { return birdsOn; }, triBase: TRI_BASE, home: HOME, species: KEYS, group, update, refresh: (cam) => refresh(cam), stats, where, corridor, grove, groveTrees, ripeMangoes, fallenPlums, showcase, habitat: (x, z) => habitat(x, z, ground(x, z), slopeAt(x, z, 3)), streamD: (x, z) => streamD(x, z, 200), slopeAt: (x, z) => slopeAt(x, z, 3), meshes: { mTree, mRos, mTuft, mImp, mBits, mBird }, U };
 }
